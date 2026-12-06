@@ -22,6 +22,7 @@ from scoreseek.base import (
     ScoreRef,
     ScoreTooLargeError,
 )
+from scoreseek.fold import fold
 from scoreseek.sources.base import Source
 
 _BASE = "https://thesession.org"
@@ -44,6 +45,16 @@ _METER = {
 }
 
 
+def _name_score(query: str, name: str) -> float:
+    """Fraction of the query's words that appear in the tune name (spellings folded)."""
+    words = [fold(w) for w in query.split() if w]
+    have = {fold(w) for w in name.split()}
+    if not words:
+        return 0.0
+    hit = sum(1 for w in words if any(w == h or (len(w) > 3 and w in h) for h in have))
+    return hit / len(words)
+
+
 class TheSessionSource(Source):
     """Search thesession.org's traditional-tune database (ABC, CC-BY-SA 4.0)."""
 
@@ -51,8 +62,12 @@ class TheSessionSource(Source):
     license = License.PERMISSIVE  # CC-BY-SA 4.0
     max_bytes = DEFAULT_MAX_BYTES  # downloads: capped by default
 
-    def __init__(self, *, timeout: float = 15.0):
+    def __init__(self, *, timeout: float = 15.0, min_score: float = 0.6):
         self.timeout = timeout
+        #: Hits scoring below this are dropped: the site's fuzzy search returns
+        #: unrelated tunes for a query it has no match for ("Aye Right" for "aye
+        #: malik"). ``0`` keeps everything.
+        self.min_score = min_score
 
     def _get_json(self, url: str) -> dict:
         req = urllib.request.Request(
@@ -79,6 +94,9 @@ class TheSessionSource(Source):
         data = self._get_json(url)
         hits = []
         for tune in data.get("tunes", [])[:limit]:
+            score = _name_score(q, tune.get("name", ""))
+            if score < self.min_score:
+                continue
             hits.append(
                 self._ref(
                     title=tune.get("name", ""),
@@ -86,7 +104,7 @@ class TheSessionSource(Source):
                     composer="traditional",
                     formats=("abc",),
                     url=tune.get("url", ""),
-                    score=1.0,
+                    score=score,
                     metadata={"type": tune.get("type", "")},
                 )
             )

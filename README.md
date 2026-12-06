@@ -105,6 +105,17 @@ Sources that download (IMSLP, OpenScore, The Session, WebMidi, Chordonomicon) de
 hits = scoreseek.search("moonlight sonata beethovan", normalize=True)
 ```
 
+### Spellings: aliases, folding, a score floor
+
+Songs transliterated from Hindi, Sanskrit and the like are spelled many ways. One call covers them:
+
+<!-- wads-docs: skip needs a local corpus -->
+```python
+scoreseek.search("jagdish", aliases=["jagadish", "जगदीश"], fold=True, min_score=0.5)
+```
+
+`aliases` are other names to search (hits merged, best score kept); `fold=True` compares spellings folded together (`jagdish` = `jagadish` = `जगदीश`, `malik` = `maalik`, see `scoreseek.fold`) in the sources that match locally; `min_score` drops weak hits. The Session now scores its hits by how many query words the tune name has and drops those under `min_score=0.6` (its constructor keyword), instead of returning the site's unrelated fuzzy matches.
+
 ### PDMX: a local public-domain corpus
 
 PDMX ships only as bulk tarballs, so `PDMXSource` searches a local extraction. Download once (index-only = 225 MB; + MusicXML = ~2.1 GB) from [Zenodo record 15571083](https://zenodo.org/records/15571083) and point the source at it:
