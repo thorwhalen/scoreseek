@@ -10,10 +10,14 @@ from __future__ import annotations
 
 from typing import Optional
 
+from scoreseek.fold import fold, is_folding
+
 
 def _sub(needle: str, hay: str) -> Optional[float]:
     """Substring relevance: exact=1.0, prefix=0.8, contained=0.6, else None."""
     n, h = needle.lower().strip(), hay.lower()
+    if is_folding():  # spelling-insensitive (scoreseek.search(fold=True))
+        n, h = fold(needle), fold(hay)
     if not n:
         return None
     if n == h.strip():
@@ -55,8 +59,9 @@ def match_score(
             return None
         scores.append(s)
     if query:
-        hay = f"{cand_title} {cand_composer}".lower()
-        toks = query.lower().split()
+        hay, toks = f"{cand_title} {cand_composer}".lower(), query.lower().split()
+        if is_folding():
+            hay, toks = fold(hay), [fold(t) for t in toks]
         if not all(t in hay for t in toks):
             return None
         exact = _sub(query, cand_title)

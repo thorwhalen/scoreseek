@@ -34,6 +34,7 @@ pipeline (render = ``audiate``, AI-enhance = ``arioso``).
 from __future__ import annotations
 
 import warnings
+from collections.abc import Sequence
 from typing import List, Optional
 
 from scoreseek.base import (
@@ -45,6 +46,7 @@ from scoreseek.base import (
     ScoreRef,
     ScoreTooLargeError,
 )
+from scoreseek.fold import folding
 from scoreseek.normalize import MusicBrainzNormalizer
 
 # NOTE: exposed as ``source_registry`` (not ``sources``) on purpose -- the name
@@ -119,6 +121,9 @@ def search(
     normalize: bool = False,
     normalizer: Optional[MusicBrainzNormalizer] = None,
     limit: int = 10,
+    aliases: Sequence[str] = (),
+    fold: bool = False,
+    min_score: float = 0.0,
 ) -> List[ScoreRef]:
     """Search registered sources and return license-filtered, ranked hits.
 
@@ -137,6 +142,14 @@ def search(
         normalizer: An explicit :class:`MusicBrainzNormalizer` (implies
             ``normalize``); ``None`` builds a default one when ``normalize=True``.
         limit: Max hits per source.
+        aliases: Other spellings or names of the same thing (a Devanagari title, a
+            transliteration): each is searched like ``query`` (or like ``title``
+            when there is no ``query``), and a score found under several spellings
+            is listed once, at its best score.
+        fold: Compare spellings folded together (``jagdish`` = ``jagadish`` =
+            ``जगदीश``; see :mod:`scoreseek.fold`) in the sources that match locally.
+        min_score: Drop hits scoring below this (``0``: keep all). Some sources
+            apply their own floor to fuzzy results.
 
     Returns:
         A list of :class:`~scoreseek.base.ScoreRef`, best match first.
@@ -151,6 +164,9 @@ def search(
         )
 
     names = sources if sources is not None else list(_registry)
+    spellings = [(query, title)]
+    for alias in aliases:
+        spellings.append((alias, title) if query else (query, alias))
     hits: List[ScoreRef] = []
     for name in names:
         source = _registry[name]  # raises KeyError with a helpful message
@@ -160,12 +176,14 @@ def search(
             and source.license not in DEFAULT_VISIBLE
         ):
             continue  # every hit would be filtered out: don't query (or scrape) it
-        try:
-            found = source.search(query, title=title, composer=composer, limit=limit)
-        except Exception as e:  # a flaky source shouldn't sink the whole search
-            warnings.warn(f"source {name!r} failed: {e}", stacklevel=2)
-            continue
-        hits.extend(found)
+        for q, t in spellings:
+            try:
+                with folding(fold):
+                    found = source.search(q, title=t, composer=composer, limit=limit)
+            except Exception as e:  # a flaky source shouldn't sink the whole search
+                warnings.warn(f"source {name!r} failed: {e}", stacklevel=2)
+                continue
+            hits.extend(found)
 
     if not allow_copyrighted:
         # Allowlist (fail-safe): only the commercial-safe lanes + UNKNOWN pass;
@@ -175,6 +193,15 @@ def search(
     if mbid:
         for h in hits:
             h.metadata.setdefault("mbid", mbid)
+
+    if len(spellings) > 1:  # one hit per score, at its best
+        best: dict = {}
+        for h in hits:
+            key = (h.source, h.id or h.url or h.title)
+            if key not in best or h.score > best[key].score:
+                best[key] = h
+        hits = list(best.values())
+    hits = [h for h in hits if h.score >= min_score]
 
     hits.sort(key=lambda h: h.score, reverse=True)
     return hits
