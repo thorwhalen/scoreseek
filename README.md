@@ -139,7 +139,9 @@ import scoreseek
 from scoreseek import register_source, License
 from scoreseek.sources import LocalFolderSource
 
-register_source(LocalFolderSource("~/scores/bhajans", name="bhajans", license=License.UNKNOWN))
+register_source(
+    LocalFolderSource("~/scores/bhajans", name="bhajans", license=License.UNKNOWN)
+)
 hits = scoreseek.search(
     "raghupati raghav", aliases=["रघुपति राघव"], fold=True, sources=["bhajans"]
 )
