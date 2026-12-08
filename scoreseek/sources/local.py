@@ -19,6 +19,7 @@ from collections.abc import Iterator, Mapping
 from typing import List, Optional
 
 from scoreseek.base import License, ScoreRef
+from scoreseek.fold import contains
 from scoreseek.sources.base import Source
 
 #: Notation file extensions, mapped to a format label: what ``LocalFolderSource``
@@ -140,12 +141,16 @@ class LocalFolderSource(Source):
         composer: str = "",
         limit: int = 10,
     ) -> List[ScoreRef]:
-        """Substring-match the query against each file's title and relative path."""
-        needles = [t.lower() for t in (query, title, composer) if t]
+        """Substring-match the query against each file's title and relative path.
+
+        Under ``scoreseek.search(..., fold=True)`` a needle also matches by its folded
+        spelling (:func:`scoreseek.fold.contains`), so ``jagdish`` finds ``Om Jai Jagadish.mid``.
+        """
+        needles = [t for t in (query, title, composer) if t]
         hits = []
         for entry in self._index:
-            haystack = (entry["title"] + " " + entry["rel"]).lower()
-            if all(n in haystack for n in needles):
+            haystack = entry["title"] + " " + entry["rel"]
+            if all(contains(n, haystack) for n in needles):
                 hits.append(
                     self._ref(
                         title=entry["title"],

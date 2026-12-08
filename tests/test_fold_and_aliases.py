@@ -115,3 +115,25 @@ def test_thesession_floor_is_a_keyword(monkeypatch):
     src = TheSessionSource(min_score=0.0)
     monkeypatch.setattr(src, "_get_json", lambda url: _TUNES)
     assert {h.title for h in src.search("aye malik")} == {"Aye Right", "Cooley's"}
+
+
+def test_the_shared_matcher_under_fold_only_adds_hits():
+    from scoreseek._match import match_score
+
+    with folding():
+        # a mid-word token still matches as written
+        assert match_score("adish", cand_title="Om Jai Jagadish Hare") is not None
+        # the better of the plain and folded grades wins (a prefix, not just "contained")
+        assert match_score(title="जगदीश", cand_title="Jagdish जगदीश") == 0.8
+        # a constraint that folds to nothing, or is only whitespace, matches nothing
+        assert match_score(title="\u094d", cand_title="Jagdish") is None
+        assert match_score(title="   ", cand_title="Jagdish") is None
+
+
+def test_fold_never_lowers_a_free_text_hit():
+    from scoreseek._match import match_score
+
+    title = "Om Jai  Jagadish Hare"  # a double space: tokens match, the whole query does not
+    plain = match_score("jai jagadish", cand_title=title)
+    with folding():
+        assert match_score("jai jagadish", cand_title=title) >= plain

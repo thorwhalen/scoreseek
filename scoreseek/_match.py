@@ -10,14 +10,10 @@ from __future__ import annotations
 
 from typing import Optional
 
-from scoreseek.fold import fold, is_folding
+from scoreseek.fold import contains, fold, is_folding
 
 
-def _sub(needle: str, hay: str) -> Optional[float]:
-    """Substring relevance: exact=1.0, prefix=0.8, contained=0.6, else None."""
-    n, h = needle.lower().strip(), hay.lower()
-    if is_folding():  # spelling-insensitive (scoreseek.search(fold=True))
-        n, h = fold(needle), fold(hay)
+def _grade(n: str, h: str) -> Optional[float]:
     if not n:
         return None
     if n == h.strip():
@@ -27,6 +23,20 @@ def _sub(needle: str, hay: str) -> Optional[float]:
     if n in h:
         return 0.6
     return None
+
+
+def _sub(needle: str, hay: str) -> Optional[float]:
+    """Substring relevance: exact=1.0, prefix=0.8, contained=0.6, else None.
+
+    While folding (``scoreseek.search(fold=True)``), the folded spellings are graded too and
+    the better grade wins, so folding only adds hits and never lowers one.
+    """
+    score = _grade(needle.lower().strip(), hay.lower())
+    if is_folding():
+        folded = _grade(fold(needle).strip(), fold(hay))
+        if folded is not None and (score is None or folded > score):
+            score = folded
+    return score
 
 
 def match_score(
@@ -59,13 +69,18 @@ def match_score(
             return None
         scores.append(s)
     if query:
-        hay, toks = f"{cand_title} {cand_composer}".lower(), query.lower().split()
-        if is_folding():
-            hay, toks = fold(hay), [fold(t) for t in toks]
-        if not all(t in hay for t in toks):
+        hay = f"{cand_title} {cand_composer}"
+        if not all(contains(t, hay) for t in query.split()):
             return None
-        exact = _sub(query, cand_title)
-        scores.append(exact if exact is not None else 0.7)
+        # the whole query as written in the title, else 0.7 for its tokens anywhere; while
+        # folding, a better folded grade wins, so folding never lowers a hit
+        score = _grade(query.lower().strip(), cand_title.lower())
+        score = 0.7 if score is None else score
+        if is_folding():
+            folded = _grade(fold(query).strip(), fold(cand_title))
+            if folded is not None and folded > score:
+                score = folded
+        scores.append(score)
     if not scores:
         return 0.3
     return sum(scores) / len(scores)

@@ -125,6 +125,26 @@ def fold(text: str) -> str:
     return text
 
 
+def contains(needle: str, hay: str) -> bool:
+    """Whether ``needle`` is in ``hay``, ignoring case, and, while folding, also when their
+    folded spellings are: folding only ever adds hits, so a needle that starts mid-word
+    (``adish`` in ``Jagadish``) still matches. A needle that folds to nothing (a lone
+    virama) matches only as written.
+
+    >>> contains("jagdish", "Om Jai Jagadish Hare")
+    False
+    >>> with folding():
+    ...     contains("jagdish", "Om Jai Jagadish Hare"), contains("adish", "Jagadish")
+    (True, True)
+    """
+    if needle.lower() in hay.lower():
+        return True
+    if not is_folding():
+        return False
+    folded = fold(needle)
+    return bool(folded) and folded in fold(hay)
+
+
 def is_folding() -> bool:
     """Whether the shared matcher folds spellings right now."""
     return _FOLDING.get()
