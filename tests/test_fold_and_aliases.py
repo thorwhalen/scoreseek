@@ -128,3 +128,12 @@ def test_the_shared_matcher_under_fold_only_adds_hits():
         # a constraint that folds to nothing, or is only whitespace, matches nothing
         assert match_score(title="\u094d", cand_title="Jagdish") is None
         assert match_score(title="   ", cand_title="Jagdish") is None
+
+
+def test_fold_never_lowers_a_free_text_hit():
+    from scoreseek._match import match_score
+
+    title = "Om Jai  Jagadish Hare"  # a double space: tokens match, the whole query does not
+    plain = match_score("jai jagadish", cand_title=title)
+    with folding():
+        assert match_score("jai jagadish", cand_title=title) >= plain

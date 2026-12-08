@@ -72,8 +72,15 @@ def match_score(
         hay = f"{cand_title} {cand_composer}"
         if not all(contains(t, hay) for t in query.split()):
             return None
-        exact = _sub(query, cand_title)
-        scores.append(exact if exact is not None else 0.7)
+        # the whole query as written in the title, else 0.7 for its tokens anywhere; while
+        # folding, a better folded grade wins, so folding never lowers a hit
+        score = _grade(query.lower().strip(), cand_title.lower())
+        score = 0.7 if score is None else score
+        if is_folding():
+            folded = _grade(fold(query).strip(), fold(cand_title))
+            if folded is not None and folded > score:
+                score = folded
+        scores.append(score)
     if not scores:
         return 0.3
     return sum(scores) / len(scores)
