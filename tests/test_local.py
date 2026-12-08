@@ -113,3 +113,21 @@ def test_fold_matches_other_spellings_in_a_local_folder(tmp_path):
         assert [h.title for h in hits] == ["Om Jai Jagadish Hare"]
     finally:
         del scoreseek.source_registry[name]
+
+
+def test_fold_only_adds_hits_and_ignores_needles_that_fold_to_nothing(tmp_path):
+    from scoreseek.fold import folding
+
+    (tmp_path / "Om Jai Jagadish Hare.mid").write_bytes(b"MThd\x00")
+    sub = tmp_path / "bhajans"
+    sub.mkdir()
+    (sub / "Raghupati Raghav.abc").write_text("X:1")
+    src = LocalFolderSource(tmp_path)
+    with folding():
+        # a needle starting mid-word still matches as written
+        assert [h.title for h in src.search("adish")] == ["Om Jai Jagadish Hare"]
+        assert [h.title for h in src.search(title="जगदीश")] == ["Om Jai Jagadish Hare"]
+        assert [h.title for h in src.search("raghupathi", composer="bhajan")] == [
+            "Raghupati Raghav"
+        ]
+        assert src.search("\u094d") == []  # a lone virama folds to nothing

@@ -135,6 +135,7 @@ Some repertoires are thin in every public corpus. For 13 well-known Hindustani d
 
 <!-- wads-docs: skip opt-in sources, network or local corpora -->
 ```python
+import scoreseek
 from scoreseek import register_source, License
 from scoreseek.sources import LocalFolderSource
 

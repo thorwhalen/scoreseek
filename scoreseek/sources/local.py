@@ -19,7 +19,7 @@ from collections.abc import Iterator, Mapping
 from typing import List, Optional
 
 from scoreseek.base import License, ScoreRef
-from scoreseek.fold import fold, is_folding
+from scoreseek.fold import contains
 from scoreseek.sources.base import Source
 
 #: Notation file extensions, mapped to a format label: what ``LocalFolderSource``
@@ -146,12 +146,11 @@ class LocalFolderSource(Source):
         Under ``scoreseek.search(..., fold=True)`` both sides are spelling-folded
         (:func:`scoreseek.fold.fold`), so ``jagdish`` finds ``Om Jai Jagadish.mid``.
         """
-        norm = fold if is_folding() else str.lower
-        needles = [norm(t) for t in (query, title, composer) if t]
+        needles = [t for t in (query, title, composer) if t]
         hits = []
         for entry in self._index:
-            haystack = norm(entry["title"] + " " + entry["rel"])
-            if all(n in haystack for n in needles):
+            haystack = entry["title"] + " " + entry["rel"]
+            if all(contains(n, haystack) for n in needles):
                 hits.append(
                     self._ref(
                         title=entry["title"],
