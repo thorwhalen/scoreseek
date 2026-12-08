@@ -129,6 +129,23 @@ register_source(PDMXSource("~/pdmx"))  # dir with PDMX.csv (+ extracted mxl/, mi
 
 `search()` works with just `PDMX.csv`; `fetch()` needs the extracted `mxl/`/`mid/` trees and otherwise raises with the exact tarball URL to download.
 
+### Repertoire the public corpora barely cover (e.g. bhajans, aartis)
+
+Some repertoires are thin in every public corpus. For 13 well-known Hindustani devotional songs, the sources here found one (*Om Jai Jagadish Hare*, in PDMX), and no openly licensed bhajan or Hindi-film MIDI archive turned up. So bring your own: put your transcriptions, or ones you hold a licence for, in a folder, register it with the licence you know, and search with `fold=True` and `aliases=` so the many spellings of a title meet:
+
+<!-- wads-docs: skip opt-in sources, network or local corpora -->
+```python
+from scoreseek import register_source, License
+from scoreseek.sources import LocalFolderSource
+
+register_source(LocalFolderSource("~/scores/bhajans", name="bhajans", license=License.UNKNOWN))
+hits = scoreseek.search(
+    "raghupati raghav", aliases=["रघुपति राघव"], fold=True, sources=["bhajans"]
+)
+```
+
+`fold=True` compares spellings folded together (`jagdish` = `jagadish` = `जगदीश`) in every source that matches locally, your folder included. Set `license=` to what you actually know of the files: `UNKNOWN` stays visible by default, while `GRAY` or `COPYRIGHTED` are shown only with `allow_copyrighted=True`.
+
 ### Write your own source
 
 ```python

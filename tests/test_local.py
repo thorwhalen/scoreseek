@@ -98,3 +98,18 @@ def test_scan_folder_takes_a_format_table(tmp_path):
     )
     assert entries[os.path.join("jigs", "Morrisons Jig.abc")]["ext"] == ".abc"
     assert list(scan_folder(tmp_path / "missing")) == []
+
+
+def test_fold_matches_other_spellings_in_a_local_folder(tmp_path):
+    import scoreseek
+
+    (tmp_path / "Om Jai Jagadish Hare.mid").write_bytes(b"MThd\x00")
+    name = "local_fold_test"
+    scoreseek.register_source(LocalFolderSource(tmp_path, name=name))
+    try:
+        # unfolded, a different spelling misses; folded, it finds the file
+        assert scoreseek.search("jagdish", sources=[name]) == []
+        hits = scoreseek.search("jagdish", sources=[name], fold=True)
+        assert [h.title for h in hits] == ["Om Jai Jagadish Hare"]
+    finally:
+        del scoreseek.source_registry[name]
