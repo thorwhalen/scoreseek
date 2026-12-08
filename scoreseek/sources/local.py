@@ -143,8 +143,8 @@ class LocalFolderSource(Source):
     ) -> List[ScoreRef]:
         """Substring-match the query against each file's title and relative path.
 
-        Under ``scoreseek.search(..., fold=True)`` both sides are spelling-folded
-        (:func:`scoreseek.fold.fold`), so ``jagdish`` finds ``Om Jai Jagadish.mid``.
+        Under ``scoreseek.search(..., fold=True)`` a needle also matches by its folded
+        spelling (:func:`scoreseek.fold.contains`), so ``jagdish`` finds ``Om Jai Jagadish.mid``.
         """
         needles = [t for t in (query, title, composer) if t]
         hits = []

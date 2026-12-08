@@ -28,12 +28,14 @@ def _grade(n: str, h: str) -> Optional[float]:
 def _sub(needle: str, hay: str) -> Optional[float]:
     """Substring relevance: exact=1.0, prefix=0.8, contained=0.6, else None.
 
-    While folding (``scoreseek.search(fold=True)``), a miss as written is retried on the
-    folded spellings, so folding only adds hits.
+    While folding (``scoreseek.search(fold=True)``), the folded spellings are graded too and
+    the better grade wins, so folding only adds hits and never lowers one.
     """
     score = _grade(needle.lower().strip(), hay.lower())
-    if score is None and is_folding():
-        score = _grade(fold(needle).strip(), fold(hay))
+    if is_folding():
+        folded = _grade(fold(needle).strip(), fold(hay))
+        if folded is not None and (score is None or folded > score):
+            score = folded
     return score
 
 
