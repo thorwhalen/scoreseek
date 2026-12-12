@@ -16,7 +16,7 @@ source at a clone of the repository (or its ``main.zip`` extracted), e.g.::
 
     git clone --depth 1 https://github.com/Computational-Cognitive-Musicology-Lab/CoCoPops
 
-Search reads only each file's Humdrum reference records (``!!!OTL`` title,
+Search reads each file's Humdrum reference records (``!!!OTL`` title,
 ``!!!COC`` artist, ``!!!RRD`` date); :meth:`~CoCoPopsSource.fetch` returns the
 local ``.hum``/``.harm`` path (format ``"humdrum"``).
 """
@@ -31,6 +31,7 @@ from typing import List, Optional
 from scoreseek._match import match_score
 from scoreseek.base import License, ScoreRef
 from scoreseek.sources.base import Source
+from scoreseek.sources.lakh import _is_safe
 
 REPO_URL = "https://github.com/Computational-Cognitive-Musicology-Lab/CoCoPops"
 SUBSETS = ("RollingStone", "Billboard")
@@ -38,16 +39,18 @@ _REF = re.compile(r"^!!!\s*([^:]+):\s*(.*)$")
 _CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 
 
-def _reference_records(path: Path, *, max_lines: int = 40) -> dict:
-    """Humdrum ``!!!KEY: value`` reference records from the head of a file."""
+def _reference_records(path: Path) -> dict:
+    """Humdrum ``!!!KEY: value`` reference records, wherever they sit in the file.
+
+    The Billboard ``.harm`` files put them at the end, so the whole (small) file is read.
+    """
     out = {}
     with open(path, encoding="utf-8", errors="replace") as f:
-        for i, line in enumerate(f):
-            if i >= max_lines or line.startswith("**"):
-                break
-            m = _REF.match(line.strip())
-            if m:
-                out.setdefault(m.group(1).strip(), m.group(2).strip())
+        for line in f:
+            if line.startswith("!!!"):
+                m = _REF.match(line.strip())
+                if m:
+                    out.setdefault(m.group(1).strip(), m.group(2).strip())
     return out
 
 
@@ -143,11 +146,12 @@ class CoCoPopsSource(Source):
                     url=f"{REPO_URL}/blob/main/{row['subset']}/Data/{row['path'].name}",
                     score=score,
                     metadata={
+                        "dataset": "cocopops",
                         "subset": row["subset"],
                         "year": row["year"],
                         "has_melody": row["has_melody"],
-                        "path": str(row["path"]),
-                        "dataset": "cocopops",
+                        "has_chords": True,
+                        "section": "",  # whole songs; form labels are inside the file
                     },
                 )
             )
@@ -155,10 +159,14 @@ class CoCoPopsSource(Source):
         return hits[:limit]
 
     def fetch(self, ref: ScoreRef, *, fmt: Optional[str] = None) -> str:
-        """Return the local Humdrum file's path."""
-        if fmt not in (None, "humdrum", "kern", "hum"):
+        """Return the local Humdrum file's path (``fmt="kern"`` only when it has a melody)."""
+        if fmt not in (None, "humdrum", "hum", "harm", "kern"):
             raise ValueError(f"cocopops serves Humdrum only, not {fmt!r}")
-        path = Path(ref.metadata.get("path") or self.root / ref.id)
+        if fmt == "kern" and not ref.id.endswith(".hum"):
+            raise ValueError(f"{ref.id} has harmony only (**harm), no **kern melody")
+        if not _is_safe(ref.id):
+            raise ValueError(f"refusing unsafe path {ref.id!r}")
+        path = self.root / ref.id.replace("/", "/Data/", 1)
         if not path.exists():
             raise FileNotFoundError(f"{path} is gone; re-clone {REPO_URL}")
         return str(path)

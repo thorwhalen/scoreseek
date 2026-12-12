@@ -2,6 +2,7 @@
 
 import gzip
 import json
+import os
 
 import pytest
 
@@ -10,6 +11,7 @@ from scoreseek.sources.hooktheory import (
     RAW_FILE,
     SIMPLE_FILE,
     HooktheorySource,
+    iter_json_object,
 )
 
 
@@ -53,7 +55,15 @@ def _write(folder, *, raw=True, simple=True):
                 "tags": ["MELODY", "HARMONY"],
                 "hooktheory": {"artist": "the-beatles", "song": "let-it-be"},
                 "alignment": {"refined": {"beats": [0, 4], "times": [1.0, 3.0]}},
-                "annotations": {"melody": [{"onset": 0, "offset": 1}]},
+                "annotations": {
+                    "melody": [{"onset": 0, "offset": 1}],
+                    "keys": [
+                        {
+                            "tonic_pitch_class": 9,
+                            "scale_degree_intervals": [2, 1, 2, 2, 1, 2],
+                        }
+                    ],
+                },
             }
             for k in recs
         }
@@ -86,6 +96,7 @@ def test_fetch_writes_one_slim_merged_record(tmp_path):
     assert "xmlData" not in rec["meta"] and "settings" not in rec["json"]
     assert rec["alignment"]["refined"]["times"] == [1.0, 3.0]  # merged from simplified
     assert rec["tags"] == ["MELODY", "HARMONY"]
+    assert rec["annotations"]["keys"][0]["tonic_pitch_class"] == 9  # resolved pitches
     with pytest.raises(ValueError):
         hit.fetch(fmt="midi")
 
@@ -100,6 +111,47 @@ def test_simplified_file_alone(tmp_path):
 def test_iteration_walks_the_corpus(tmp_path):
     src = HooktheorySource(_write(tmp_path), index_dir=tmp_path / "idx")
     assert sorted(h.id for h in src) == ["aaa", "bbb"]
+
+
+def test_ids_differing_only_in_case_fetch_their_own_records(tmp_path):
+    recs = {
+        "nRPxeV": _raw_rec("nRPxeV", "Pink Floyd", "In The Flesh", "Chorus"),
+        "nRPxev": _raw_rec("nRPxev", "Twenty One Pilots", "Pressure", "Verse"),
+    }
+    with gzip.open(tmp_path / RAW_FILE, "wt") as f:
+        json.dump(recs, f)
+    src = HooktheorySource(tmp_path, index_dir=tmp_path / "idx")
+    for hit in src:
+        assert json.loads(open(hit.fetch()).read())["id"] == hit.id
+        assert json.loads(open(hit.fetch()).read())["id"] == hit.id  # cache hit too
+
+
+def test_index_rebuilt_when_data_changes(tmp_path):
+    folder = _write(tmp_path)
+    src = HooktheorySource(folder, index_dir=tmp_path / "idx")
+    assert src.search("let it be")
+    recs = {"eee": _raw_rec("eee", "Queen", "Bohemian Rhapsody", "Verse")}
+    with gzip.open(folder / RAW_FILE, "wt") as f:
+        json.dump(recs, f)
+    os.utime(folder / RAW_FILE, ns=(1, 1))
+    fresh = HooktheorySource(folder, index_dir=tmp_path / "idx")
+    assert [h.id for h in fresh.search("bohemian")] == ["eee"]
+    assert len(list((tmp_path / "idx").glob("index-*.sqlite"))) == 1  # old one gone
+
+
+def test_simplified_alone_still_has_mode_and_tonic(tmp_path):
+    folder = _write(tmp_path, raw=False)
+    src = HooktheorySource(folder, index_dir=tmp_path / "idx")
+    hit = src.search("let it be")[0]
+    assert (hit.metadata["mode"], hit.metadata["tonic"]) == ("minor", "A")
+
+
+def test_iter_json_object_streams_across_chunks():
+    import io
+
+    text = json.dumps({f"k{i}": {"v": list(range(i))} for i in range(50)})
+    got = dict(iter_json_object(io.StringIO(text), chunk_size=7))
+    assert got == json.loads(text)
 
 
 def test_missing_data_says_how_to_download(tmp_path):

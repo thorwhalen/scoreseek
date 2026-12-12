@@ -21,7 +21,13 @@ from typing import Any, List, Optional
 
 
 class License(str, Enum):
-    """A coarse license classification for a score, driving safe filtering."""
+    """A coarse license classification for a score, driving safe filtering.
+
+    For a dataset of transcriptions of copyrighted songs, the tag is the dataset's own
+    license when that license is itself restrictive (``NONCOMMERCIAL``: Hooktheory,
+    CoCoPops), and ``GRAY`` when the dataset claims a permissive license it cannot grant
+    for the songs underneath (Lakh MIDI, POP909). Both are in :data:`RESTRICTED`.
+    """
 
     PUBLIC_DOMAIN = "public_domain"
     CC0 = "cc0"

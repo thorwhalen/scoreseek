@@ -68,7 +68,9 @@ def test_unsafe_members_are_ignored_and_refused(tmp_path, monkeypatch):
     assert [h.id for h in src.search("")] == ["clean_midi/A/ok.mid"]
     from scoreseek.base import ScoreRef
 
-    bad = ScoreRef(title="x", source="lakh", id="../../x.mid", metadata={"member": "../../x.mid"})
+    bad = ScoreRef(
+        title="x", source="lakh", id="../../x.mid", metadata={"member": "../../x.mid"}
+    )
     with pytest.raises(ValueError, match="unsafe"):
         src.fetch(bad)
 

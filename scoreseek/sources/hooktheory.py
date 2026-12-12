@@ -15,28 +15,36 @@ Download once (opt-in) with :func:`download`, or by hand from
 
 * ``Hooktheory_Raw.json.gz`` (96 MB, recommended): the native functional
   format, with proper artist/song names and the **section label** of each segment.
-* ``Hooktheory.json.gz`` (20 MB): the simplified, MIR-friendly format, with a
-  *refined* beat-to-time alignment against the YouTube audio.
+* ``Hooktheory.json.gz`` (20 MB): the simplified, MIR-friendly format: pitch
+  content resolved to pitch classes (key as tonic + scale intervals, chords as
+  root + intervals + inversion) and a *refined* beat-to-time alignment.
 
 Point the source at the folder holding one or both files (or at one file). With
-both, each segment gets the raw annotation plus the refined alignment. The first
-search builds a small stdlib ``sqlite3`` index next to the cache (a few seconds,
-once); after that a search reads only the index, and :meth:`~HooktheorySource.fetch`
-writes the one segment a hit points at as ``<id>.hooktheory.json``.
+both, each segment record carries the raw annotation (``json``, ``meta``) and the
+simplified one (``annotations``, ``alignment``, ``tags``). The first search builds
+a ``sqlite3`` index in the cache (streamed: tens of seconds and a few hundred MB
+of memory for the full release, ~100-200 MB on disk, compressed); after that a
+search reads only the index, and :meth:`~HooktheorySource.fetch` writes the one
+segment a hit points at as a ``.hooktheory.json`` file.
 
 A hit is one segment, not a whole song: ``metadata["section"]`` names it, and
-``metadata`` also carries the mode, the YouTube id and the segment's span in the
-audio, so derived features can always be traced back to song, section and time.
+``metadata`` also carries the mode, the tonic and the YouTube id, so derived
+features can always be traced back to song, section and time.
 """
 
 from __future__ import annotations
 
 import gzip
+import hashlib
 import json
+import os
 import sqlite3
+import tempfile
+import zlib
+from contextlib import closing
 from functools import cached_property
 from pathlib import Path
-from typing import Iterator, List, Optional
+from typing import IO, Iterator, List, Optional, Tuple
 
 from scoreseek import _http
 from scoreseek._match import match_score
@@ -65,15 +73,28 @@ _MUSIC_KEYS = (
 )
 #: Bulky or editor-only fields dropped from a raw record's ``json_api``.
 _API_DROP = ("xmlData", "jsonData", "dotDNAbin")
-_INDEX_VERSION = "1"
+_INDEX_VERSION = "2"
+_PITCH_NAMES = ("C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B")
+#: Simplified-format ``scale_degree_intervals`` -> the raw format's scale name.
+_SCALE_STEPS = {
+    (2, 2, 1, 2, 2, 2): "major",
+    (2, 1, 2, 2, 1, 2): "minor",
+    (2, 2, 1, 2, 2, 1): "mixolydian",
+    (2, 1, 2, 2, 2, 1): "dorian",
+    (2, 2, 2, 1, 2, 2): "lydian",
+    (1, 2, 2, 2, 1, 2): "phrygian",
+    (1, 2, 2, 1, 2, 2): "locrian",
+    (2, 1, 2, 2, 1, 3): "harmonicMinor",
+    (1, 3, 1, 2, 1, 2): "phrygianDominant",
+}
 
 
 def download(target, *, raw: bool = True, simplified: bool = True) -> Path:
     """Download the Sheet Sage Hooktheory files into ``target`` (a folder); return it.
 
     ``raw`` fetches ``Hooktheory_Raw.json.gz`` (96 MB, has section labels),
-    ``simplified`` fetches ``Hooktheory.json.gz`` (20 MB, has refined alignment).
-    Files already present are kept.
+    ``simplified`` fetches ``Hooktheory.json.gz`` (20 MB, has resolved pitches and
+    the refined alignment). Files already present are kept.
     """
     target = Path(target).expanduser()
     target.mkdir(parents=True, exist_ok=True)
@@ -82,8 +103,79 @@ def download(target, *, raw: bool = True, simplified: bool = True) -> Path:
         out = target / name
         if not out.exists():
             data = _http.get_bytes(f"{DATA_URL}/{name}", timeout=300)
-            out.write_bytes(data)
+            _atomic_write(out, data)
     return target
+
+
+def iter_json_object(fileobj: IO[str], *, chunk_size: int = 1 << 20):
+    """Yield ``(key, value)`` pairs of a top-level JSON object, one at a time.
+
+    Streams the text so only one value (plus a chunk) is in memory at once: the
+    raw Hooktheory release is 1.5 GB of JSON once decompressed.
+
+    >>> import io
+    >>> list(iter_json_object(io.StringIO('{"a": [1, 2], "b": {"c": 3}}'), chunk_size=3))
+    [('a', [1, 2]), ('b', {'c': 3})]
+    """
+    decoder = json.JSONDecoder()
+    buf, pos, eof = "", 0, False
+
+    def more():
+        nonlocal buf, pos, eof
+        chunk = fileobj.read(chunk_size)
+        eof = not chunk
+        buf, pos = buf[pos:] + chunk, 0
+
+    def skip(chars):
+        nonlocal pos
+        while True:
+            while pos < len(buf) and buf[pos] in chars:
+                pos += 1
+            if pos < len(buf) or eof:
+                return
+            more()
+
+    def decode():
+        nonlocal pos
+        while True:
+            try:
+                value, end = decoder.raw_decode(buf, pos)
+            except json.JSONDecodeError:
+                if eof:
+                    raise
+                more()
+                continue
+            if end == len(buf) and not eof:  # a number may continue in the next chunk
+                more()
+                continue
+            pos = end
+            return value
+
+    more()
+    skip(" \t\r\n")
+    if buf[pos : pos + 1] != "{":
+        raise ValueError("expected a JSON object")
+    pos += 1
+    while True:
+        skip(" \t\r\n,")
+        if buf[pos : pos + 1] == "}" or (eof and pos >= len(buf)):
+            return
+        key = decode()
+        skip(" \t\r\n:")
+        yield key, decode()
+
+
+def _atomic_write(path: Path, data: bytes) -> None:
+    """Write ``data`` to ``path`` through a private temp file and an atomic rename."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 def _slim_raw(rec: dict) -> dict:
@@ -104,20 +196,40 @@ def _unslug(slug: str) -> str:
     return (slug or "").replace("-", " ").strip()
 
 
+def _key_of(rec: dict) -> Tuple[str, str]:
+    """``(mode, tonic)`` from the raw keys, else from the simplified ones."""
+    keys = (rec.get("json") or {}).get("keys") or []
+    if keys:
+        return keys[0].get("scale") or "", keys[0].get("tonic") or ""
+    simple = (rec.get("annotations") or {}).get("keys") or []
+    if simple:
+        steps = tuple(simple[0].get("scale_degree_intervals") or ())
+        pc = simple[0].get("tonic_pitch_class")
+        tonic = _PITCH_NAMES[pc % 12] if isinstance(pc, int) else ""
+        return _SCALE_STEPS.get(steps, ""), tonic
+    return "", ""
+
+
+def _has_melody(rec: dict) -> bool:
+    raw_notes = (rec.get("json") or {}).get("notes")
+    if raw_notes is not None:
+        return any(not n.get("isRest") for n in raw_notes)
+    return bool((rec.get("annotations") or {}).get("melody"))
+
+
 def _row(rec: dict) -> dict:
     """The searchable columns of a merged segment record."""
     meta = rec.get("meta") or {}
     hook = rec.get("hooktheory") or {}
-    keys = (rec.get("json") or {}).get("keys") or []
-    yt = rec.get("youtube") or {}
+    mode, tonic = _key_of(rec)
     return {
         "id": rec["id"],
         "artist": meta.get("artist") or _unslug(hook.get("artist", "")),
         "song": meta.get("song") or _unslug(hook.get("song", "")),
         "section": meta.get("section") or "",
-        "mode": (keys[0].get("scale") if keys else "") or "",
-        "tonic": (keys[0].get("tonic") if keys else "") or "",
-        "youtube_id": yt.get("id") or "",
+        "mode": mode,
+        "tonic": tonic,
+        "youtube_id": (rec.get("youtube") or {}).get("id") or "",
         "split": (rec.get("split") or "").lower(),
         "tags": ",".join(rec.get("tags") or ()),
         "url": (rec.get("urls") or {}).get("song", "")
@@ -137,6 +249,16 @@ _COLUMNS = (
     "tags",
     "url",
 )
+
+
+def _segment_filename(segment_id: str) -> str:
+    """A cache file name that stays unique on case-insensitive file systems.
+
+    Hooktheory ids are case-sensitive (``nRPxeV--ob_`` and ``nRPxev--ob_`` are two
+    songs), so the name carries a hash of the exact id.
+    """
+    digest = hashlib.sha1(segment_id.encode()).hexdigest()[:12]
+    return f"{digest}-{segment_id}.hooktheory.json"
 
 
 class HooktheorySource(Source):
@@ -173,10 +295,8 @@ class HooktheorySource(Source):
     def _locate(path: Path):
         if path.is_dir():
             raw, simple = path / RAW_FILE, path / SIMPLE_FILE
-            raw, simple = (
-                (raw if raw.exists() else None),
-                (simple if simple.exists() else None),
-            )
+            raw = raw if raw.exists() else None
+            simple = simple if simple.exists() else None
         elif path.exists():
             is_raw = "raw" in path.name.lower()
             raw, simple = (path, None) if is_raw else (None, path)
@@ -192,67 +312,102 @@ class HooktheorySource(Source):
 
     # ---------------------------------------------------------------- index
 
-    def _records(self) -> Iterator[dict]:
-        """Merged segment records: raw annotation + simplified tags and alignment."""
+    @cached_property
+    def _stamp(self) -> str:
+        """Identifies the data files' version (size and modification time)."""
+        parts = []
+        for p in (self.raw_path, self.simple_path):
+            if p:
+                st = p.stat()
+                parts.append(f"{p.name}:{st.st_size}:{st.st_mtime_ns}")
+        digest = hashlib.sha1("|".join(parts).encode()).hexdigest()[:12]
+        return f"v{_INDEX_VERSION}-{digest}"
 
-        def load(p):
-            with gzip.open(p, "rt", encoding="utf-8") as f:
-                return json.load(f)
+    @property
+    def _db_path(self) -> Path:
+        return self.index_dir / f"index-{self._stamp}.sqlite"
 
-        simple = load(self.simple_path) if self.simple_path else {}
-        if self.raw_path:
-            for key, rec in load(self.raw_path).items():
+    def _connect(self) -> sqlite3.Connection:
+        if not self._db_path.exists():
+            self._build_index()
+        return sqlite3.connect(f"file:{self._db_path}?mode=ro", uri=True)
+
+    def _build_index(self) -> None:
+        """Stream the data files into a fresh sqlite index, then publish it atomically."""
+        self.index_dir.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=self.index_dir, prefix=".building-")
+        os.close(fd)
+        try:
+            with closing(sqlite3.connect(tmp)) as con:
+                self._fill(con)
+                con.commit()
+            os.replace(tmp, self._db_path)
+        except BaseException:
+            Path(tmp).unlink(missing_ok=True)
+            raise
+        for old in self.index_dir.glob("index-*.sqlite"):  # earlier data versions
+            if old != self._db_path:
+                old.unlink(missing_ok=True)
+
+    def _fill(self, con: sqlite3.Connection) -> None:
+        cols = ", ".join(f"{c} TEXT" for c in _COLUMNS)
+        con.execute(f"CREATE TABLE seg ({cols}, has_melody INTEGER, record BLOB)")
+        con.execute("CREATE TABLE simple (id TEXT PRIMARY KEY, record BLOB)")
+
+        def stream(path):
+            with gzip.open(path, "rt", encoding="utf-8") as f:
+                yield from iter_json_object(f)
+
+        def pack(rec):
+            return zlib.compress(json.dumps(rec).encode())
+
+        if self.simple_path:
+            con.executemany(
+                "INSERT OR REPLACE INTO simple VALUES (?, ?)",
+                ((k, pack(v)) for k, v in stream(self.simple_path)),
+            )
+
+        def merged() -> Iterator[dict]:
+            if not self.raw_path:
+                rows = con.execute("SELECT id, record FROM simple").fetchall()
+                for key, blob in rows:
+                    yield {"id": key, **json.loads(zlib.decompress(blob))}
+                return
+            for key, rec in stream(self.raw_path):
                 if not rec.get("json"):
                     continue
                 out = _slim_raw(rec)
-                extra = simple.get(key) or {}
-                out["tags"] = extra.get("tags", [])
-                out["alignment"] = extra.get("alignment")
+                found = con.execute(
+                    "SELECT record FROM simple WHERE id = ?", (key,)
+                ).fetchone()
+                extra = json.loads(zlib.decompress(found[0])) if found else {}
+                for field in ("tags", "alignment", "annotations"):
+                    out[field] = extra.get(field)
                 yield out
-        else:
-            for key, rec in simple.items():
-                yield {"id": key, **rec}
 
-    @cached_property
-    def _db_path(self) -> Path:
-        sources = [p for p in (self.raw_path, self.simple_path) if p]
-        stamp = "-".join(f"{p.stat().st_size}" for p in sources)
-        return self.index_dir / f"index-v{_INDEX_VERSION}-{stamp}.sqlite"
-
-    def _db(self) -> sqlite3.Connection:
-        db_path = self._db_path
-        if not db_path.exists():
-            self._build_index(db_path)
-        return sqlite3.connect(db_path)
-
-    def _build_index(self, db_path: Path) -> None:
-        db_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = db_path.with_suffix(".building")
-        tmp.unlink(missing_ok=True)
-        con = sqlite3.connect(tmp)
-        cols = ", ".join(f"{c} TEXT" for c in _COLUMNS)
-        con.execute(f"CREATE TABLE seg ({cols}, has_melody INTEGER, record TEXT)")
-        rows = []
-        for rec in self._records():
-            r = _row(rec)
-            music = rec.get("json") or rec.get("annotations") or {}
-            notes = music.get("notes") or music.get("melody") or []
-            has_melody = any(not n.get("isRest") for n in notes)
-            rows.append((*(r[c] for c in _COLUMNS), int(has_melody), json.dumps(rec)))
         marks = ", ".join("?" * (len(_COLUMNS) + 2))
-        con.executemany(f"INSERT INTO seg VALUES ({marks})", rows)
+        batch = []
+        for rec in merged():  # batched: `merged` reads `con` between inserts
+            r = _row(rec)
+            batch.append((*(r[c] for c in _COLUMNS), int(_has_melody(rec)), pack(rec)))
+            if len(batch) >= 1000:
+                con.executemany(f"INSERT INTO seg VALUES ({marks})", batch)
+                batch.clear()
+        con.executemany(f"INSERT INTO seg VALUES ({marks})", batch)
+        con.execute("DROP TABLE simple")
         con.execute("CREATE UNIQUE INDEX seg_id ON seg(id)")
-        con.commit()
-        con.close()
-        tmp.replace(db_path)
 
     @cached_property
     def _rows(self) -> List[dict]:
         """The searchable columns of every segment (read once from the index)."""
         where = " WHERE has_melody = 1" if self.require_melody else ""
-        with self._db() as con:
-            cur = con.execute(f"SELECT {', '.join(_COLUMNS)} FROM seg{where}")
-            return [dict(zip(_COLUMNS, row)) for row in cur]
+        with closing(self._connect()) as con:
+            cur = con.execute(
+                f"SELECT {', '.join(_COLUMNS)}, has_melody FROM seg{where}"
+            )
+            return [
+                {**dict(zip(_COLUMNS, row)), "has_melody": bool(row[-1])} for row in cur
+            ]
 
     # ---------------------------------------------------------------- Source
 
@@ -282,37 +437,43 @@ class HooktheorySource(Source):
             url=row["url"],
             score=score,
             metadata={
+                "dataset": "hooktheory-sheetsage",
                 "section": row["section"],
                 "mode": row["mode"],
                 "tonic": row["tonic"],
+                "has_melody": row["has_melody"],
+                "has_chords": True,
                 "youtube_id": row["youtube_id"],
                 "split": row["split"],
                 "tags": tuple(t for t in row["tags"].split(",") if t),
-                "dataset": "hooktheory-sheetsage",
             },
         )
 
     def record(self, segment_id: str) -> dict:
         """The full annotation record of one segment, as a dict."""
-        with self._db() as con:
+        with closing(self._connect()) as con:
             row = con.execute(
                 "SELECT record FROM seg WHERE id = ?", (segment_id,)
             ).fetchone()
         if row is None:
             raise KeyError(f"No Hooktheory segment {segment_id!r}")
-        return json.loads(row[0])
+        return json.loads(zlib.decompress(row[0]))
 
     def fetch(self, ref: ScoreRef, *, fmt: Optional[str] = None) -> str:
-        """Write the segment's annotation as ``<id>.hooktheory.json``; return its path."""
+        """Write the segment's annotation as a ``.hooktheory.json`` file; return its path."""
         if fmt not in (None, FORMAT, "json"):
             raise ValueError(
                 f"hooktheory serves {FORMAT!r} only, not {fmt!r}; convert it "
                 f"with a music format cast"
             )
-        out = self.index_dir / "segments" / f"{ref.id}.hooktheory.json"
-        if not out.exists():
-            out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_text(json.dumps(self.record(ref.id)), encoding="utf-8")
+        out = self.index_dir / f"segments-{self._stamp}" / _segment_filename(ref.id)
+        if out.exists():
+            try:
+                if json.loads(out.read_text(encoding="utf-8")).get("id") == ref.id:
+                    return str(out)
+            except ValueError:
+                pass  # a damaged cache file: rewrite it
+        _atomic_write(out, json.dumps(self.record(ref.id)).encode("utf-8"))
         return str(out)
 
     def __iter__(self) -> Iterator[ScoreRef]:

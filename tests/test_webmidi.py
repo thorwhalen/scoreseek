@@ -17,7 +17,7 @@ _PAGES = {
         '<a href="/free-midi/58174-soundtrack-star-wars-sw-main">a</a>'
     ),
     "https://www.midiworld.com/search/?q=star+wars": (
-        '<li>\nStar Wars - by John Willams (Movie Themes) - \n'
+        "<li>\nStar Wars - by John Willams (Movie Themes) - \n"
         '<a href="https://www.midiworld.com/download/3854" target="_blank">download</a>'
     ),
 }
@@ -56,7 +56,10 @@ def test_search_all_sites_gray_and_deduplicated(src):
     assert all(h.license is License.GRAY and h.formats == ("midi",) for h in hits)
     titles = {h.id: h.title for h in hits}
     assert titles["midiworld:3854"].startswith("Star Wars - by John")
-    assert titles["midis101:58174-soundtrack-star-wars-sw-main"] == "soundtrack star wars sw main"
+    assert (
+        titles["midis101:58174-soundtrack-star-wars-sw-main"]
+        == "soundtrack star wars sw main"
+    )
 
 
 def test_fetch_resolves_bitmidi_and_caches(src):
@@ -90,7 +93,10 @@ def test_a_failing_site_does_not_sink_search(src, monkeypatch):
         return _PAGES[url]
 
     monkeypatch.setattr(src, "_get_text", flaky)
-    assert {h.metadata["site"] for h in src.search("star wars")} == {"midis101", "midiworld"}
+    assert {h.metadata["site"] for h in src.search("star wars")} == {
+        "midis101",
+        "midiworld",
+    }
 
 
 def test_custom_site():
