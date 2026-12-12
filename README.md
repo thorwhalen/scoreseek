@@ -49,6 +49,8 @@ A *source* answers `search(query) -> [ScoreRef]` and optionally `fetch(ref) -> p
 | `HooktheorySource` | Hooktheory TheoryTab segments (Sheet Sage release): ~24K pop-song sections with scale-degree melody, degree-rooted chords, key/mode, section label, YouTube alignment | CC BY-NC-SA 3.0 (non-commercial) | local: one-time 96 MB download (`hooktheory.download`); a hit is a section |
 | `CoCoPopsSource` | CoCoPops: RS200 + McGill Billboard in Humdrum, expert Roman-numeral harmony, melody (`**kern`), form labels, timestamps | CC BY-NC 4.0 (non-commercial) | local: a clone of the repository |
 | `POP909Source` | POP909: 909 pop songs as piano MIDI with a separate MELODY track, chord/beat/key labels | transcriptions / gray | local: a clone of the repository |
+| `OpenEWLDSource` | OpenEWLD: ~570 public-domain lead sheets (melody + chord symbols) from Wikifonia, MusicXML | public domain | local: a clone of the repository |
+| `NottinghamSource` | Nottingham Music Database (cleaned): ~1,000 folk tunes with chords, ABC | GPL-3.0 (permissive) | local: a clone of the repository |
 
 ```python
 from scoreseek import register_source, License
@@ -154,17 +156,21 @@ hits = scoreseek.search(
 
 ### Melody with its chords (lead-sheet corpora)
 
-Three sources give a **melody aligned with its harmony**, which is what melody-over-chord analysis (the scale degree of each melody note over its chord, chord tones vs non-chord tones) needs. They return each dataset's native file; converting it to a common lead-sheet model is a separate step.
+Five sources give a **melody aligned with its harmony**, which is what melody-over-chord analysis (the scale degree of each melody note over its chord, chord tones vs non-chord tones) needs. They return each dataset's native file; [leadchart](https://github.com/thorwhalen/leadchart) reads them all into one lead-sheet model (`leadchart.cast(path)`).
 
 <!-- wads-docs: skip opt-in sources, local corpora -->
 ```python
 from scoreseek import register_source, search
-from scoreseek.sources import HooktheorySource, CoCoPopsSource, POP909Source
+from scoreseek.sources import (
+    HooktheorySource, CoCoPopsSource, POP909Source, OpenEWLDSource, NottinghamSource,
+)
 from scoreseek.sources.hooktheory import download
 
 register_source(HooktheorySource(download("~/data/hooktheory")))  # 96 MB, once
 register_source(CoCoPopsSource("~/data/CoCoPops"))  # git clone of the repository
 register_source(POP909Source("~/data/POP909-Dataset"))
+register_source(OpenEWLDSource("~/data/OpenEWLD"))  # commercial-safe
+register_source(NottinghamSource("~/data/nottingham-dataset"))  # commercial-safe
 
 for hit in search("let it be", allow_copyrighted=True, sources=["hooktheory"]):
     print(
