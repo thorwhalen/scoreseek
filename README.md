@@ -46,6 +46,9 @@ A *source* answers `search(query) -> [ScoreRef]` and optionally `fetch(ref) -> p
 | `LocalFolderSource` | a folder of `.mid`/MusicXML/ABC/`kern` files | you set it | offline |
 | `WebMidiSource` | free-MIDI websites (bitmidi, midis101, midiworld): pop, film, game music | scraped / gray | HTML scraping, best effort; add sites with `MidiSite` |
 | `LakhMidiSource` | Lakh MIDI Dataset `clean_midi` (~17K `Artist/Title.mid`) | scraped / gray | local: the 234 MB tarball (searched unextracted) or the folder |
+| `HooktheorySource` | Hooktheory TheoryTab segments (Sheet Sage release): ~24K pop-song sections with scale-degree melody, degree-rooted chords, key/mode, section label, YouTube alignment | CC BY-NC-SA 3.0 (non-commercial) | local: one-time 96 MB download (`hooktheory.download`); a hit is a section |
+| `CoCoPopsSource` | CoCoPops: RS200 + McGill Billboard in Humdrum, expert Roman-numeral harmony, melody (`**kern`), form labels, timestamps | CC BY-NC 4.0 (non-commercial) | local: a clone of the repository |
+| `POP909Source` | POP909: 909 pop songs as piano MIDI with a separate MELODY track, chord/beat/key labels | transcriptions / gray | local: a clone of the repository |
 
 ```python
 from scoreseek import register_source, License
@@ -146,6 +149,26 @@ hits = scoreseek.search(
 ```
 
 `fold=True` compares spellings folded together (`jagdish` = `jagadish` = `जगदीश`) in every source that matches locally, your folder included. Set `license=` to what you actually know of the files: `UNKNOWN` stays visible by default, while `GRAY` or `COPYRIGHTED` are shown only with `allow_copyrighted=True`.
+
+### Melody with its chords (lead-sheet corpora)
+
+Three sources give a **melody aligned with its harmony**, which is what melody-over-chord analysis (the scale degree of each melody note over its chord, chord tones vs non-chord tones) needs. They return each dataset's native file; converting it to a common lead-sheet model is a separate step.
+
+<!-- wads-docs: skip opt-in sources, local corpora -->
+```python
+from scoreseek import register_source, search
+from scoreseek.sources import HooktheorySource, CoCoPopsSource, POP909Source
+from scoreseek.sources.hooktheory import download
+
+register_source(HooktheorySource(download("~/data/hooktheory")))  # 96 MB, once
+register_source(CoCoPopsSource("~/data/CoCoPops"))  # git clone of the repository
+register_source(POP909Source("~/data/POP909-Dataset"))
+
+for hit in search("let it be", allow_copyrighted=True, sources=["hooktheory"]):
+    print(hit.metadata["section"], hit.metadata["mode"], hit.fetch())  # Verse major .../<id>.hooktheory.json
+```
+
+A Hooktheory hit is one **section** of a song (Chorus, Verse, Bridge...), with its YouTube id and the beat-to-time alignment in the fetched record, so anything derived from it can be traced back to song, section and time.
 
 ### Write your own source
 
