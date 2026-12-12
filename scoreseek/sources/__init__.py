@@ -5,7 +5,8 @@ zero-config default sources (The Session + OpenScore Lieder) are registered by
 :mod:`scoreseek` itself; the heavier / license-gated ones
 (:class:`IMSLPSource`, :class:`PDMXSource`, :class:`ChordonomiconSource`,
 :class:`KaggleChordsSource`, :class:`LakhMidiSource`, :class:`WebMidiSource`,
-:class:`HooktheorySource`, :class:`CoCoPopsSource`, :class:`POP909Source`) are imported here but registered explicitly by the
+:class:`HooktheorySource`, :class:`CoCoPopsSource`, :class:`POP909Source`,
+:class:`OpenEWLDSource`, :class:`NottinghamSource`) are imported here but registered explicitly by the
 caller (see the scoreseek README).
 """
 
@@ -20,6 +21,8 @@ from scoreseek.sources.local import LocalFolderSource
 from scoreseek.sources.openscore import OpenScoreLiederSource
 from scoreseek.sources.pdmx import PDMXSource
 from scoreseek.sources.pop909 import POP909Source
+from scoreseek.sources.openewld import OpenEWLDSource
+from scoreseek.sources.nottingham import NottinghamSource
 from scoreseek.sources.thesession import TheSessionSource
 from scoreseek.sources.webmidi import MidiSite, WebMidiSource
 
@@ -38,4 +41,6 @@ __all__ = [
     "HooktheorySource",
     "CoCoPopsSource",
     "POP909Source",
+    "OpenEWLDSource",
+    "NottinghamSource",
 ]
