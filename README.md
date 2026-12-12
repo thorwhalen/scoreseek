@@ -162,7 +162,11 @@ Five sources give a **melody aligned with its harmony**, which is what melody-ov
 ```python
 from scoreseek import register_source, search
 from scoreseek.sources import (
-    HooktheorySource, CoCoPopsSource, POP909Source, OpenEWLDSource, NottinghamSource,
+    HooktheorySource,
+    CoCoPopsSource,
+    POP909Source,
+    OpenEWLDSource,
+    NottinghamSource,
 )
 from scoreseek.sources.hooktheory import download
 
