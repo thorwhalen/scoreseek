@@ -167,7 +167,9 @@ register_source(CoCoPopsSource("~/data/CoCoPops"))  # git clone of the repositor
 register_source(POP909Source("~/data/POP909-Dataset"))
 
 for hit in search("let it be", allow_copyrighted=True, sources=["hooktheory"]):
-    print(hit.metadata["section"], hit.metadata["mode"], hit.fetch())  # Verse major .../<id>.hooktheory.json
+    print(
+        hit.metadata["section"], hit.metadata["mode"], hit.fetch()
+    )  # Verse major .../<id>.hooktheory.json
 ```
 
 A Hooktheory hit is one **section** of a song (Chorus, Verse, Bridge...), with its YouTube id and the beat-to-time alignment in the fetched record, so anything derived from it can be traced back to song, section and time.
