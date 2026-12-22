@@ -13,8 +13,12 @@ from typing import Optional
 from scoreseek.fold import contains, fold, is_folding
 
 _CONTAINED = 0.6  # a title= or composer= value found inside the candidate's
-_SCATTERED = 0.7  # a query whose tokens are all there, but not as one piece of the title
-_QUERY_CONTAINED = 0.75  # the whole query inside the title: tighter than scattered tokens
+_SCATTERED = (
+    0.7  # a query whose tokens are all there, but not as one piece of the title
+)
+_QUERY_CONTAINED = (
+    0.75  # the whole query inside the title: tighter than scattered tokens
+)
 
 
 def _grade(n: str, h: str, *, contained: float = _CONTAINED) -> Optional[float]:
