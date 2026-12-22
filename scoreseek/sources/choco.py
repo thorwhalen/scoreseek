@@ -132,7 +132,7 @@ class ChoCoSource(Source):
                         file = PurePosixPath(row.get("jams_path") or "").name
                         if not file:
                             continue
-                        movement = (row.get("movement_no") or "").strip()
+                        movement = _first(row, ("movement_no", "movement"))
                         rows.append(
                             {
                                 "id": f"{jams}/{file}",
