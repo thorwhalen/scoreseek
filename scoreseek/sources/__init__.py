@@ -6,11 +6,12 @@ zero-config default sources (The Session + OpenScore Lieder) are registered by
 (:class:`IMSLPSource`, :class:`PDMXSource`, :class:`ChordonomiconSource`,
 :class:`KaggleChordsSource`, :class:`LakhMidiSource`, :class:`WebMidiSource`,
 :class:`HooktheorySource`, :class:`CoCoPopsSource`, :class:`POP909Source`,
-:class:`OpenEWLDSource`, :class:`NottinghamSource`) are imported here but registered explicitly by the
+:class:`OpenEWLDSource`, :class:`NottinghamSource`, :class:`ChoCoSource`) are imported here but registered explicitly by the
 caller (see the scoreseek README).
 """
 
 from scoreseek.sources.base import Source
+from scoreseek.sources.choco import ChoCoSource
 from scoreseek.sources.chordonomicon import ChordonomiconSource
 from scoreseek.sources.cocopops import CoCoPopsSource
 from scoreseek.sources.hooktheory import HooktheorySource
@@ -43,4 +44,5 @@ __all__ = [
     "POP909Source",
     "OpenEWLDSource",
     "NottinghamSource",
+    "ChoCoSource",
 ]
