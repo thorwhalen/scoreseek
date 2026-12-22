@@ -50,7 +50,7 @@ A *source* answers `search(query) -> [ScoreRef]` and optionally `fetch(ref) -> p
 | `CoCoPopsSource` | CoCoPops: RS200 + McGill Billboard in Humdrum, expert Roman-numeral harmony, melody (`**kern`), form labels, timestamps | CC BY-NC 4.0 (non-commercial) | local: a clone of the repository |
 | `POP909Source` | POP909: 909 pop songs as piano MIDI with a separate MELODY track, chord/beat/key labels | transcriptions / gray | local: a clone of the repository |
 | `OpenEWLDSource` | OpenEWLD: ~570 public-domain lead sheets (melody + chord symbols) from Wikifonia, MusicXML | public domain | local: a clone of the repository |
-| `ChoCoSource` | ChoCo: chord annotations from 18 datasets (JAMS), **no melody** | per hit: CC BY 4.0; non-commercial for `chordify`, `jaah`, `mozart-piano-sonatas`; gray for the user charts (`ireal-pro`, `biab-internet-corpus`, `wikifonia`, `real-book`) | local: a clone of the repository |
+| `ChoCoSource` | ChoCo: chord annotations from 18 datasets (JAMS), **no melody** | per hit: CC BY 4.0; non-commercial for `chordify`, `jaah`, `mozart-piano-sonatas`; gray for the user charts (`ireal-pro`, `biab-internet-corpus`, `wikifonia`, `real-book`) and for any partition not yet listed | local: a clone of the repository |
 | `NottinghamSource` | Nottingham Music Database (cleaned): ~1,000 folk tunes with chords, ABC | GPL-3.0 (permissive) | local: a clone of the repository |
 
 ```python
