@@ -179,7 +179,15 @@ def search(
         for q, t in spellings:
             try:
                 with folding(fold):
-                    found = source.search(q, title=t, composer=composer, limit=limit)
+                    over = not allow_copyrighted and getattr(
+                        source, "exhaustive_limit", False
+                    )
+                    found = source.search(
+                        q, title=t, composer=composer, limit=None if over else limit
+                    )
+                    if over:
+                        found = [h for h in found if h.license in DEFAULT_VISIBLE]
+                        found = found[:limit]
             except Exception as e:  # a flaky source shouldn't sink the whole search
                 warnings.warn(f"source {name!r} failed: {e}", stacklevel=2)
                 continue

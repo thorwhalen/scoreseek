@@ -50,7 +50,7 @@ A *source* answers `search(query) -> [ScoreRef]` and optionally `fetch(ref) -> p
 | `CoCoPopsSource` | CoCoPops: RS200 + McGill Billboard in Humdrum, expert Roman-numeral harmony, melody (`**kern`), form labels, timestamps | CC BY-NC 4.0 (non-commercial) | local: a clone of the repository |
 | `POP909Source` | POP909: 909 pop songs as piano MIDI with a separate MELODY track, chord/beat/key labels | transcriptions / gray | local: a clone of the repository |
 | `OpenEWLDSource` | OpenEWLD: ~570 public-domain lead sheets (melody + chord symbols) from Wikifonia, MusicXML | public domain | local: a clone of the repository |
-| `ChoCoSource` | ChoCo: ~20K chord annotations from 18 datasets (JAMS), **no melody** | CC BY 4.0; the `chordify`, `jaah` and `mozart-piano-sonatas` partitions CC BY-NC-SA 4.0 (tagged non-commercial per hit) | local: a clone of the repository |
+| `ChoCoSource` | ChoCo: ~20K chord annotations from 18 datasets (JAMS), **no melody** | per hit: CC BY 4.0; non-commercial for `chordify`, `jaah`, `mozart-piano-sonatas`; gray for the user charts (`ireal-pro`, `biab-internet-corpus`, `wikifonia`, `real-book`) | local: a clone of the repository |
 | `NottinghamSource` | Nottingham Music Database (cleaned): ~1,000 folk tunes with chords, ABC | GPL-3.0 (permissive) | local: a clone of the repository |
 
 ```python
@@ -177,7 +177,7 @@ register_source(CoCoPopsSource("~/data/CoCoPops"))  # git clone of the repositor
 register_source(POP909Source("~/data/POP909-Dataset"))
 register_source(OpenEWLDSource("~/data/OpenEWLD"))  # commercial-safe
 register_source(NottinghamSource("~/data/nottingham-dataset"))  # commercial-safe
-register_source(ChoCoSource("~/data/choco"))  # chords only; NC hits are opt-in
+register_source(ChoCoSource("~/data/choco"))  # chords only; NC and gray hits are opt-in
 
 for hit in search("let it be", allow_copyrighted=True, sources=["hooktheory"]):
     print(

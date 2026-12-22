@@ -1,20 +1,24 @@
 """ChoCo source: search a local copy of the Chord Corpus (chords only, no melody).
 
-ChoCo (de Berardinis et al., 2023) gathers about 20,000 chord annotations from 18
-datasets into JAMS files, one folder per **partition** under ``partitions/``. Its
-repository states that data and code are released under CC BY 4.0, "with the
-exception of data derived from *Chordify Annotator Subjectivity Dataset*, *Mozart
-Piano Sonata*, and *Jazz Audio-Aligned Harmony* data", which are CC BY-NC-SA 4.0.
-Hits are therefore :attr:`License.PERMISSIVE`, except those of these three
-partitions, which are :attr:`License.NONCOMMERCIAL`.
+ChoCo (de Berardinis et al., 2023) gathers chord annotations from 18 datasets into
+JAMS files, one folder per **partition** under ``partitions/`` (two partitions have
+sub-folders, such as ``ireal-pro/choco/forum``). Its repository states that data and
+code are released under CC BY 4.0, "with the exception of data derived from
+*Chordify Annotator Subjectivity Dataset*, *Mozart Piano Sonata*, and *Jazz
+Audio-Aligned Harmony* data", which are CC BY-NC-SA 4.0. So hits of those three
+partitions are :attr:`License.NONCOMMERCIAL`. The partitions built from charts that
+users uploaded or scanned (iReal Pro, Band-in-a-Box, Wikifonia, the Real Book) are
+:attr:`License.GRAY`: the dataset cannot grant a licence on the songs underneath.
+The rest are :attr:`License.PERMISSIVE`.
 
 Point the source at a clone::
 
     git clone --depth 1 https://github.com/smashub/choco
 
-Search reads each partition's ``choco/meta.csv`` (title, performer or composer); a
-partition without one is not searched. :meth:`~ChoCoSource.fetch` returns the
-local ``.jams`` path.
+Search reads each partition's ``meta.csv`` files (title, performers and composers); a
+partition without one is not searched, and one without a title column (the jazz
+corpus) is found by id only. :meth:`~ChoCoSource.fetch` returns the local ``.jams``
+path.
 """
 
 from __future__ import annotations
@@ -34,21 +38,53 @@ REPO_URL = "https://github.com/smashub/choco"
 #: Partitions the repository releases under CC BY-NC-SA 4.0 instead of CC BY 4.0.
 NONCOMMERCIAL_PARTITIONS = frozenset({"chordify", "jaah", "mozart-piano-sonatas"})
 
-#: The ``meta.csv`` columns that name a title and a person, in order of preference:
-#: the partitions do not agree on them.
-TITLE_COLUMNS = ("title", "track_title", "file_title")
+#: Partitions of charts that users uploaded or scanned: no licence on the songs.
+GRAY_PARTITIONS = frozenset(
+    {"biab-internet-corpus", "ireal-pro", "real-book", "wikifonia"}
+)
+
+#: The ``meta.csv`` columns that name a title (first one filled wins) and people
+#: (all of them): the partitions do not agree on them.
+TITLE_COLUMNS = ("title", "track_title", "file_title", "score_title")
 PERSON_COLUMNS = (
     "track_performer",
     "file_performer",
     "performers",
     "performer",
     "file_artists",
+    "artists",
+    "file_authors",
+    "score_authors",
     "composers",
+    "composer",
+    "score_composers",
 )
 
 
 def _first(row: dict, columns: tuple) -> str:
     return next((v.strip() for c in columns if (v := row.get(c) or "").strip()), "")
+
+
+def _people(row: dict) -> str:
+    """Every person a row names, once each; a ``"['A', 'B']"`` cell loses its syntax.
+
+    >>> _people({'performers': 'Ann', 'composers': "['Bee', 'Cy']", 'composer': 'Ann'})
+    'Ann, Bee, Cy'
+    """
+    names: dict = {}
+    for column in PERSON_COLUMNS:
+        value = (row.get(column) or "").strip()
+        if value.startswith("[") and value.endswith("]"):
+            value = value[1:-1].replace("'", "").replace('"', "")
+        if value:
+            names[value] = None
+    return ", ".join(names)
+
+
+def _license(partition: str) -> License:
+    if partition in NONCOMMERCIAL_PARTITIONS:
+        return License.NONCOMMERCIAL
+    return License.GRAY if partition in GRAY_PARTITIONS else License.PERMISSIVE
 
 
 class ChoCoSource(Source):
@@ -62,42 +98,51 @@ class ChoCoSource(Source):
 
     name = "choco"
     license = License.PERMISSIVE
+    exhaustive_limit = True  # local: the facade may ask for every match, then filter
 
     def __init__(self, root, *, partitions=None, name: str = "choco"):
         self.name = name
         self.root = Path(root).expanduser()
-        found = sorted(
-            p.parent.parent.name for p in self.root.glob("partitions/*/choco/meta.csv")
-        )
+        metas: dict = {}
+        for pattern in ("partitions/*/choco/meta.csv", "partitions/*/choco/*/meta.csv"):
+            for meta in sorted(self.root.glob(pattern)):
+                partition = meta.relative_to(self.root).parts[1]
+                metas.setdefault(partition, []).append(meta)
+        found = sorted(metas)
         if not found:
             raise FileNotFoundError(
-                f"No partitions/*/choco/meta.csv under {self.root}. "
+                f"No partitions/*/choco/.../meta.csv under {self.root}. "
                 f"Clone it once: git clone --depth 1 {REPO_URL}"
             )
         unknown = sorted(set(partitions or ()) - set(found))
         if unknown:
             raise ValueError(f"no partition(s) {unknown}; available: {found}")
-        self.partitions = tuple(partitions) if partitions else tuple(found)
+        self.partitions = tuple(dict.fromkeys(partitions or found))
+        self._metas = metas
 
     @cached_property
     def _rows(self) -> List[dict]:
         rows = []
         for partition in self.partitions:
-            meta = self.root / "partitions" / partition / "choco" / "meta.csv"
-            with meta.open(encoding="utf-8", errors="replace", newline="") as f:
-                for row in csv.DictReader(f):
-                    # the recorded path is relative to where ChoCo was built: keep the file name
-                    file = PurePosixPath(row.get("jams_path") or "").name
-                    if not file:
-                        continue
-                    rows.append(
-                        {
-                            "id": f"partitions/{partition}/choco/jams/{file}",
-                            "title": _first(row, TITLE_COLUMNS) or row.get("id", ""),
-                            "person": _first(row, PERSON_COLUMNS),
-                            "partition": partition,
-                        }
-                    )
+            for meta in self._metas[partition]:
+                jams = meta.parent.relative_to(self.root).as_posix() + "/jams"
+                with meta.open(encoding="utf-8", errors="replace", newline="") as f:
+                    for row in csv.DictReader(f):
+                        # the recorded path is relative to where ChoCo was built
+                        file = PurePosixPath(row.get("jams_path") or "").name
+                        if not file:
+                            continue
+                        movement = (row.get("movement_no") or "").strip()
+                        rows.append(
+                            {
+                                "id": f"{jams}/{file}",
+                                "title": _first(row, TITLE_COLUMNS)
+                                or row.get("id", ""),
+                                "person": _people(row),
+                                "partition": partition,
+                                "movement": movement,
+                            }
+                        )
         return rows
 
     def search(self, query="", *, title="", composer="", limit=10) -> List[ScoreRef]:
@@ -119,11 +164,7 @@ class ChoCoSource(Source):
                     title=row["title"],
                     id=row["id"],
                     composer=row["person"],
-                    license=(
-                        License.NONCOMMERCIAL
-                        if partition in NONCOMMERCIAL_PARTITIONS
-                        else self.license
-                    ),
+                    license=_license(partition),
                     formats=("jams",),
                     url=f"{REPO_URL}/blob/main/{row['id']}",
                     score=score,
@@ -133,6 +174,7 @@ class ChoCoSource(Source):
                         "has_melody": False,
                         "has_chords": True,
                         "section": "",
+                        "movement": row["movement"],
                     },
                 )
             )
