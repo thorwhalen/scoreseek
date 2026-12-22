@@ -12,8 +12,12 @@ from typing import Optional
 
 from scoreseek.fold import contains, fold, is_folding
 
+_CONTAINED = 0.6  # a title= or composer= value found inside the candidate's
+_SCATTERED = 0.7  # a query whose tokens are all there, but not as one piece of the title
+_QUERY_CONTAINED = 0.75  # the whole query inside the title: tighter than scattered tokens
 
-def _grade(n: str, h: str) -> Optional[float]:
+
+def _grade(n: str, h: str, *, contained: float = _CONTAINED) -> Optional[float]:
     if not n:
         return None
     if n == h.strip():
@@ -21,7 +25,7 @@ def _grade(n: str, h: str) -> Optional[float]:
     if h.startswith(n):
         return 0.8
     if n in h:
-        return 0.6
+        return contained
     return None
 
 
@@ -72,12 +76,16 @@ def match_score(
         hay = f"{cand_title} {cand_composer}"
         if not all(contains(t, hay) for t in query.split()):
             return None
-        # the whole query as written in the title, else 0.7 for its tokens anywhere; while
-        # folding, a better folded grade wins, so folding never lowers a hit
-        score = _grade(query.lower().strip(), cand_title.lower())
-        score = 0.7 if score is None else score
+        # the whole query as written in the title, else its tokens anywhere; while folding,
+        # a better folded grade wins, so folding never lowers a hit
+        score = _grade(
+            query.lower().strip(), cand_title.lower(), contained=_QUERY_CONTAINED
+        )
+        score = _SCATTERED if score is None else score
         if is_folding():
-            folded = _grade(fold(query).strip(), fold(cand_title))
+            folded = _grade(
+                fold(query).strip(), fold(cand_title), contained=_QUERY_CONTAINED
+            )
             if folded is not None and folded > score:
                 score = folded
         scores.append(score)
