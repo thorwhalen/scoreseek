@@ -29,6 +29,10 @@ class Source:
     #: True when every hit carries ``license`` (no per-hit override), so a
     #: search that would hide that license can skip the source entirely.
     uniform_license: bool = False
+    #: True for a source that can cheaply return every match (``limit=None``). When
+    #: the facade will drop restricted hits, it asks such a source for all of them
+    #: and applies ``limit`` afterwards, so they cannot crowd out the permitted ones.
+    exhaustive_limit: bool = False
     #: Default ``max_bytes`` for :meth:`ScoreRef.fetch` (``None``: no cap).
     max_bytes: Optional[int] = None
 
