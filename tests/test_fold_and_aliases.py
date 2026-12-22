@@ -159,3 +159,18 @@ def test_a_hit_contained_only_once_folded_ranks_above_scattered_tokens():
         folded = match_score("jai jagdish", cand_title="Om Jai Jagadish Hare")
         scattered = match_score("jai jagdish", cand_title="Jagadish says Jai")
     assert scattered < folded
+
+
+def test_a_whole_query_in_the_composer_is_not_outranked_by_one_in_the_title():
+    from scoreseek._match import match_score
+
+    theirs = match_score("bach", cand_title="Minuet in G", cand_composer="J.S. Bach")
+    titled = match_score("bach", cand_title="Offenbach Medley")
+    assert theirs == titled
+
+
+def test_the_spacing_of_a_query_or_title_does_not_scatter_it():
+    from scoreseek._match import match_score
+
+    spaced = match_score("jai   jagadish", cand_title="Om Jai  Jagadish Hare")
+    assert spaced == match_score("jai jagadish", cand_title="Om Jai Jagadish Hare")
