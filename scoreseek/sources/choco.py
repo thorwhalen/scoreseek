@@ -43,6 +43,24 @@ GRAY_PARTITIONS = frozenset(
     {"biab-internet-corpus", "ireal-pro", "real-book", "wikifonia"}
 )
 
+#: Partitions the repository releases under CC BY 4.0. A partition in none of the
+#: three sets (added or renamed since) is tagged gray until someone reads its terms.
+PERMISSIVE_PARTITIONS = frozenset(
+    {
+        "billboard",
+        "isophonics",
+        "jazz-corpus",
+        "nottingham",
+        "robbie-williams",
+        "rock-corpus",
+        "rwc-pop",
+        "schubert-winterreise",
+        "uspop2002",
+        "weimar",
+        "when-in-rome",
+    }
+)
+
 #: The ``meta.csv`` columns that name a title (first one filled wins) and people
 #: (all of them): the partitions do not agree on them.
 TITLE_COLUMNS = ("title", "track_title", "file_title", "score_title")
@@ -84,7 +102,7 @@ def _people(row: dict) -> str:
 def _license(partition: str) -> License:
     if partition in NONCOMMERCIAL_PARTITIONS:
         return License.NONCOMMERCIAL
-    return License.GRAY if partition in GRAY_PARTITIONS else License.PERMISSIVE
+    return License.PERMISSIVE if partition in PERMISSIVE_PARTITIONS else License.GRAY
 
 
 class ChoCoSource(Source):

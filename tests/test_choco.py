@@ -168,3 +168,10 @@ def test_restricted_hits_do_not_crowd_out_permitted_ones(real_shapes, monkeypatc
         "glass", sources=["choco"], limit=10, allow_copyrighted=True
     )
     assert len(everything) == 6
+
+
+def test_a_partition_nobody_has_read_the_terms_of_is_gray():
+    from scoreseek.sources.choco import _license
+
+    assert _license("isophonics") is License.PERMISSIVE
+    assert _license("a-partition-added-later") is License.GRAY
