@@ -106,8 +106,9 @@ def _normalize_query(query, title, composer, normalizer):
         return query, title, composer, None
     if norm and norm.get("title"):
         canonical_title = norm["title"]
-        canonical_artist = norm.get("composer") or norm.get("artist") or composer
-        return canonical_title, canonical_title, canonical_artist, norm.get("mbid")
+        # a recording's "artist" is its performer, whom no source should look for as composer
+        canonical_composer = norm.get("composer") or composer
+        return canonical_title, canonical_title, canonical_composer, norm.get("mbid")
     return query, title, composer, None
 
 

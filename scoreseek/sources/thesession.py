@@ -49,23 +49,34 @@ _METER = {
 #: The note length The Session's settings are written in, whatever the meter. Without an
 #: ``L:`` line, ABC readers take sixteenths for a meter under 3/4 (a polka's 2/4).
 _NOTE_LENGTH = "1/8"
-#: The composer of every hit: the site holds traditional tunes and names no composer.
+#: The composer of every hit: the site's tunes are traditional, and it names no composer.
 _COMPOSER = "traditional"
-#: How many tunes to ask for when the reply is filtered by a second constraint
-#: (the most the site gives on one page).
+#: How a word starts that says a tune has no known composer, in a few languages.
+_NO_COMPOSER = ("trad", "anon", "unknown", "folk")
+#: How many tunes to ask for when the reply is filtered by a second constraint.
 _FILTERED_PER_PAGE = 50
 
 
-def _is_traditional(composer: str) -> bool:
-    """Whether ``composer`` names the tradition rather than a person.
+def _words(text: str) -> List[str]:
+    """The folded words of ``text``, an apostrophe parting them (``O'Neill's``: 3)."""
+    return [fold(word) for word in re.findall(r"\w+", text)]
 
-    >>> [_is_traditional(c) for c in ("Trad.", "[traditional]", "Chopin")]
-    [True, True, False]
+
+def _may_be_by(composer: str, name: str) -> bool:
+    """Whether the tune called ``name`` may be by ``composer``, as far as a name tells.
+
+    It may when ``composer`` says there is no known one, or when the tune carries the
+    composer's surname, as those of the harper Carolan do.
+
+    >>> _may_be_by("Trad.", "The Lantern"), _may_be_by("Chopin", "The Lantern Waltz")
+    (True, False)
+    >>> _may_be_by("Turlough O'Carolan", "Carolan's Concerto")
+    True
     """
-    return any(
-        word == "trad" or word.startswith(_COMPOSER)
-        for word in re.findall(r"\w+", composer.lower())
-    )
+    said = re.findall(r"\w+", composer.lower())
+    if not said or any(word.startswith(_NO_COMPOSER) for word in said):
+        return True
+    return _words(composer)[-1] in _words(name)
 
 
 def _name_score(query: str, name: str) -> float:
@@ -110,25 +121,34 @@ class TheSessionSource(Source):
         """Search tunes by name. Returns ABC-format :class:`ScoreRef` hits.
 
         ``query`` and ``title`` are both matched against the tune's name; given both,
-        a tune must match each. The site names no composers, so a ``composer`` other
-        than "traditional" matches nothing, and one alone is not a search.
+        a tune must match each. The site names no composers, so with a ``composer``
+        other than "traditional" only the tunes named after them are left.
         """
-        wanted = [text for text in dict.fromkeys((title, query)) if text.strip()]
-        if not wanted or (composer.strip() and not _is_traditional(composer)):
+        composer = composer or ""
+        wanted = [
+            text for text in dict.fromkeys((title, query)) if text and text.strip()
+        ]
+        if not wanted and composer:
+            wanted = re.findall(r"\w+", composer)[-1:]  # tunes carry the surname
+        if not wanted:
             return []
-        per_page = limit if len(wanted) == 1 else max(limit, _FILTERED_PER_PAGE)
+        # the site takes one text: the longest says most, the rest filters its reply
+        filtered = len(wanted) > 1 or bool(composer)
+        asked = max(wanted, key=len)
+        page = max(limit or 0, _FILTERED_PER_PAGE) if filtered else limit
         url = f"{_BASE}/tunes/search?" + urllib.parse.urlencode(
-            {"q": wanted[0], "format": "json", "perpage": per_page}
+            {"q": asked, "format": "json", "perpage": page}
         )
         data = self._get_json(url)
         hits = []
         for tune in data.get("tunes", []):
-            scores = [_name_score(text, tune.get("name", "")) for text in wanted]
-            if min(scores) < self.min_score:
+            name = tune.get("name", "")
+            scores = [_name_score(text, name) for text in wanted]
+            if min(scores) < self.min_score or not _may_be_by(composer, name):
                 continue
             hits.append(
                 self._ref(
-                    title=tune.get("name", ""),
+                    title=name,
                     id=str(tune.get("id", "")),
                     composer=_COMPOSER,
                     formats=("abc",),
@@ -137,6 +157,7 @@ class TheSessionSource(Source):
                     metadata={"type": tune.get("type", "")},
                 )
             )
+        hits.sort(key=lambda hit: hit.score, reverse=True)
         return hits[:limit]
 
     def fetch(

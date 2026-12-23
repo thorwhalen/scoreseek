@@ -1,6 +1,7 @@
 """Tests for TheSessionSource (network mocked -> offline & deterministic)."""
 
 import os
+from urllib.parse import parse_qsl, urlsplit
 
 import pytest
 
@@ -79,46 +80,85 @@ def test_cap_is_checked_before_writing_no_temp_leak(monkeypatch, tmp_path):
 
 
 def _source_of(monkeypatch, *names):
-    """A source whose site answers any search with the tunes ``names``; and the URLs asked."""
+    """A source over a small site of tunes, and the searches it was asked.
+
+    As the site does, it returns the first ``perpage`` tunes holding a word of ``q``.
+    """
     src, asked = TheSessionSource(), []
 
     def answer(url):
-        asked.append(url)
-        return {"tunes": [{"id": i, "name": name} for i, name in enumerate(names)]}
+        params = dict(parse_qsl(urlsplit(url).query))
+        asked.append(params["q"])
+        words = params["q"].lower().split()
+        found = [
+            {"id": i, "name": name}
+            for i, name in enumerate(names)
+            if any(word in name.lower() for word in words)
+        ]
+        return {"tunes": found[: int(params["perpage"])]}
 
     monkeypatch.setattr(src, "_get_json", answer)
     return src, asked
 
 
-@pytest.mark.parametrize("composer", ["Chopin", "Johann Strauss"])
-def test_a_named_composer_matches_no_traditional_tune(monkeypatch, composer):
-    src, asked = _source_of(monkeypatch, "The Lantern Waltz")
-    assert src.search("waltz", composer=composer) == []
-    assert src.search(composer=composer) == []
-    assert asked == []  # known before asking the site
+def _titles(hits):
+    return [hit.title for hit in hits]
 
 
-@pytest.mark.parametrize("composer", ["", "traditional", "Trad.", "[traditional]"])
-def test_the_tradition_as_composer_is_no_restriction(monkeypatch, composer):
+def test_a_named_composer_leaves_only_the_tunes_named_after_them(monkeypatch):
+    src, _ = _source_of(monkeypatch, "The Lantern Waltz", "Carolan's Lantern")
+    assert src.search("waltz", composer="Chopin") == []
+    assert src.search(composer="Chopin") == []
+    for composer in ("O'Carolan", "Turlough O'Carolan", "Carolan"):
+        assert _titles(src.search("lantern", composer=composer)) == [
+            "Carolan's Lantern"
+        ]
+        assert _titles(src.search(composer=composer)) == ["Carolan's Lantern"]
+
+
+@pytest.mark.parametrize(
+    "composer",
+    ["", None, "traditional", "Trad.", "[traditional]", "Anonymous", "unknown"],
+)
+def test_no_known_composer_is_no_restriction(monkeypatch, composer):
     src, _ = _source_of(monkeypatch, "The Lantern Waltz")
     (hit,) = src.search("waltz", composer=composer)
     assert (hit.title, hit.score) == ("The Lantern Waltz", 1.0)
 
 
 def test_title_and_query_must_both_match(monkeypatch):
-    src, asked = _source_of(monkeypatch, "The Lantern Waltz", "The Lantern")
-    (hit,) = src.search("waltz", title="lantern")
-    assert hit.title == "The Lantern Waltz"
-    assert "q=lantern" in asked[0]
+    src, _ = _source_of(monkeypatch, "The Lantern Waltz", "The Lantern")
+    assert _titles(src.search("waltz", title="lantern")) == ["The Lantern Waltz"]
     assert len(src.search("lantern", title="lantern")) == 2
 
 
-def test_limit_applies_after_the_second_constraint(monkeypatch):
-    names = ["The Lantern"] * 3 + ["Lantern Waltz", "Old Lantern Waltz"]
-    src, asked = _source_of(monkeypatch, *names)
-    (hit,) = src.search("waltz", title="lantern", limit=1)
-    assert hit.title == "Lantern Waltz"
-    assert "perpage=50" in asked[0]
+def test_the_text_that_says_more_is_asked_of_the_site(monkeypatch):
+    reels = [f"Reel No {i}" for i in range(60)]
+    src, asked = _source_of(monkeypatch, *reels, "Lantern Reel")
+    assert _titles(src.search("lantern", title="reel")) == ["Lantern Reel"]
+    assert _titles(src.search("reel", title="lantern")) == ["Lantern Reel"]
+    assert asked == ["lantern", "lantern"]
+
+
+def test_the_limit_keeps_the_best(monkeypatch):
+    src, _ = _source_of(monkeypatch, "Lantern Old Reel", "Old Lantern Waltz")
+    hits = src.search("old lantern waltz", title="lantern", limit=1)
+    assert _titles(hits) == ["Old Lantern Waltz"]
+
+
+def test_a_performer_found_by_normalizing_is_not_asked_for_as_composer(monkeypatch):
+    import scoreseek
+
+    class Recording:
+        def normalize(self, query, *, artist=None):
+            return {"title": query, "artist": "An Invented Band", "composer": None}
+
+    src, _ = _source_of(monkeypatch, "The Lantern Waltz")
+    monkeypatch.setitem(scoreseek.source_registry, "thesession", src)
+    hits = scoreseek.search(
+        "lantern waltz", sources=["thesession"], normalizer=Recording()
+    )
+    assert _titles(hits) == ["The Lantern Waltz"]
 
 
 @pytest.mark.parametrize("tune_type", ["polka", "reel", "unheard-of"])
