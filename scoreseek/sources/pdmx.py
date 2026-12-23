@@ -7,7 +7,8 @@ source: point it at a ``pdmx_root`` directory containing ``PDMX.csv`` (and,
 for :meth:`~PDMXSource.fetch`, the extracted ``mxl/`` / ``mid/`` trees).
 
 * :meth:`~PDMXSource.search` streams the rich CSV index (stdlib ``csv``) --
-  title, composer, genre, per-row license, and relative file paths.
+  title, composer, genre, per-row license, and relative file paths. Each search
+  reads the whole index, so that the best matches come first wherever they are in it.
 * :meth:`~PDMXSource.fetch` returns the local file path; if the corpus wasn't
   downloaded it raises an informative error naming the Zenodo tarball.
 
@@ -28,8 +29,10 @@ doubtful) -- ``clean_only=True`` (default) drops those from the clean lane.
 from __future__ import annotations
 
 import csv
+import heapq
+from operator import itemgetter
 from pathlib import Path
-from typing import List, Optional
+from typing import Iterator, List, Optional
 
 from scoreseek._match import match_score
 from scoreseek import picks
@@ -43,6 +46,24 @@ _LICENSE = {"publicdomain": License.PUBLIC_DOMAIN, "cc-zero": License.CC0}
 
 #: Requested format -> (CSV column, extracted-tree subdir).
 _FMT_COL = {"musicxml": "mxl", "mxl": "mxl", "midi": "mid", "mid": "mid", "pdf": "pdf"}
+
+
+#: The index columns a search reads (the CSV has several dozen).
+_COLUMNS = (
+    "title",
+    "song_name",
+    "composer_name",
+    "artist_name",
+    "license",
+    "license_conflict",
+    "mxl",
+    "mid",
+    "genres",
+    "n_tracks",
+    "rating",
+)
+
+_score_of = itemgetter(0)  # of a ``(score, title, composer, row)`` match
 
 
 def _na(value):
@@ -64,6 +85,7 @@ class PDMXSource(Source):
 
     name = "pdmx"
     license = License.PUBLIC_DOMAIN
+    exhaustive_limit = True  # local: the facade may ask for every match, then filter
 
     def __init__(
         self,
@@ -84,15 +106,31 @@ class PDMXSource(Source):
                 f"PDMX index not found at {self.csv_path}. Download it once from "
                 f"{_ZENODO}/files/PDMX.csv?download=1 (225 MB) into {self.root}."
             )
-        with open(self.csv_path, newline="", encoding="utf-8") as f:
-            yield from csv.DictReader(f)
+        # one undecodable byte must not end a search of the whole index
+        with open(self.csv_path, newline="", encoding="utf-8", errors="replace") as f:
+            reader = csv.reader(f)
+            header = {name: i for i, name in enumerate(next(reader, []))}
+            # only the columns a search needs: quicker and smaller than DictReader's rows
+            at = [(name, header[name]) for name in _COLUMNS if name in header]
+            for row in reader:
+                yield {name: row[i] for name, i in at if i < len(row)}
 
     def search(self, query="", *, title="", composer="", limit=10) -> List[ScoreRef]:
-        """Stream the CSV index and substring-match title/composer/query."""
-        hits: List[ScoreRef] = []
+        """The index's title/composer/query matches, best first, at most ``limit``.
+
+        ``limit=None`` returns every match. Equal scores stay in the index's order.
+        """
+        matches = self._matches(query, title, composer)
+        if limit is None:
+            best = sorted(matches, key=_score_of, reverse=True)
+        else:  # the same order, holding only ``limit`` rows of the index in memory
+            best = heapq.nlargest(limit, matches, key=_score_of)
+        return [self._hit(*match) for match in best]
+
+    def _matches(self, query: str, title: str, composer: str) -> Iterator[tuple]:
+        """``(score, title, composer, row)`` of every matching row, in index order."""
         for row in self._iter_rows():
-            conflict = row.get("license_conflict") == "True"
-            if self.clean_only and conflict:
+            if self.clean_only and row.get("license_conflict") == "True":
                 continue
             if _na(row.get("mxl")) is None and _na(row.get("mid")) is None:
                 continue  # skip the handful of corrupt rows with no score file
@@ -103,41 +141,39 @@ class PDMXSource(Source):
             score = match_score(
                 query, title, composer, cand_title=cand_title, cand_composer=cand_comp
             )
-            if score is None:
-                continue
-            # Unknown/unspecified license strings default to the gated GRAY lane
-            # (matches imslp.py + base.py's "scraped/unspecified -> GRAY" rule).
-            lic = (
-                License.GRAY
-                if conflict
-                else _LICENSE.get(_na(row.get("license")) or "", License.GRAY)
-            )
-            mxl, mid = _na(row.get("mxl")), _na(row.get("mid"))
-            formats = tuple(
+            if score is not None:
+                yield score, cand_title, cand_comp, row
+
+    def _hit(self, score: float, title: str, composer: str, row: dict) -> ScoreRef:
+        """The :class:`ScoreRef` of one matching row of the index."""
+        conflict = row.get("license_conflict") == "True"
+        # Unknown/unspecified license strings default to the gated GRAY lane
+        # (matches imslp.py + base.py's "scraped/unspecified -> GRAY" rule).
+        lic = (
+            License.GRAY
+            if conflict
+            else _LICENSE.get(_na(row.get("license")) or "", License.GRAY)
+        )
+        mxl, mid = _na(row.get("mxl")), _na(row.get("mid"))
+        return self._ref(
+            title=title or "(untitled)",
+            id=_cid(mxl or mid or ""),
+            composer=composer,
+            formats=tuple(
                 f for f, present in (("musicxml", mxl), ("midi", mid)) if present
-            )
-            hits.append(
-                self._ref(
-                    title=cand_title or "(untitled)",
-                    id=_cid(mxl or mid or ""),
-                    composer=cand_comp,
-                    formats=formats,
-                    license=lic,
-                    url=_ZENODO,
-                    score=score,
-                    metadata={
-                        "mxl": mxl,
-                        "mid": mid,
-                        "genres": _na(row.get("genres")),
-                        "n_tracks": _na(row.get("n_tracks")),
-                        "rating": _na(row.get("rating")),
-                        "license_conflict": conflict,
-                    },
-                )
-            )
-            if len(hits) >= limit:
-                break
-        return hits
+            ),
+            license=lic,
+            url=_ZENODO,
+            score=score,
+            metadata={
+                "mxl": mxl,
+                "mid": mid,
+                "genres": _na(row.get("genres")),
+                "n_tracks": _na(row.get("n_tracks")),
+                "rating": _na(row.get("rating")),
+                "license_conflict": conflict,
+            },
+        )
 
     def _local(self, rel: str) -> Path:
         return self.root / rel.lstrip("./")
