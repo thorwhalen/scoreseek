@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import tempfile
 import urllib.parse
 import urllib.request
@@ -43,6 +44,28 @@ _METER = {
     "mazurka": "3/4",
     "three-two": "3/2",
 }
+
+
+#: The note length The Session's settings are written in, whatever the meter. Without an
+#: ``L:`` line, ABC readers take sixteenths for a meter under 3/4 (a polka's 2/4).
+_NOTE_LENGTH = "1/8"
+#: The composer of every hit: the site holds traditional tunes and names no composer.
+_COMPOSER = "traditional"
+#: How many tunes to ask for when the reply is filtered by a second constraint
+#: (the most the site gives on one page).
+_FILTERED_PER_PAGE = 50
+
+
+def _is_traditional(composer: str) -> bool:
+    """Whether ``composer`` names the tradition rather than a person.
+
+    >>> [_is_traditional(c) for c in ("Trad.", "[traditional]", "Chopin")]
+    [True, True, False]
+    """
+    return any(
+        word == "trad" or word.startswith(_COMPOSER)
+        for word in re.findall(r"\w+", composer.lower())
+    )
 
 
 def _name_score(query: str, name: str) -> float:
@@ -84,31 +107,37 @@ class TheSessionSource(Source):
         composer: str = "",
         limit: int = 10,
     ) -> List[ScoreRef]:
-        """Search tunes by name. Returns ABC-format :class:`ScoreRef` hits."""
-        q = query or title or composer
-        if not q:
+        """Search tunes by name. Returns ABC-format :class:`ScoreRef` hits.
+
+        ``query`` and ``title`` are both matched against the tune's name; given both,
+        a tune must match each. The site names no composers, so a ``composer`` other
+        than "traditional" matches nothing, and one alone is not a search.
+        """
+        wanted = [text for text in dict.fromkeys((title, query)) if text.strip()]
+        if not wanted or (composer.strip() and not _is_traditional(composer)):
             return []
+        per_page = limit if len(wanted) == 1 else max(limit, _FILTERED_PER_PAGE)
         url = f"{_BASE}/tunes/search?" + urllib.parse.urlencode(
-            {"q": q, "format": "json", "perpage": limit}
+            {"q": wanted[0], "format": "json", "perpage": per_page}
         )
         data = self._get_json(url)
         hits = []
-        for tune in data.get("tunes", [])[:limit]:
-            score = _name_score(q, tune.get("name", ""))
-            if score < self.min_score:
+        for tune in data.get("tunes", []):
+            scores = [_name_score(text, tune.get("name", "")) for text in wanted]
+            if min(scores) < self.min_score:
                 continue
             hits.append(
                 self._ref(
                     title=tune.get("name", ""),
                     id=str(tune.get("id", "")),
-                    composer="traditional",
+                    composer=_COMPOSER,
                     formats=("abc",),
                     url=tune.get("url", ""),
-                    score=score,
+                    score=sum(scores) / len(scores),
                     metadata={"type": tune.get("type", "")},
                 )
             )
-        return hits
+        return hits[:limit]
 
     def fetch(
         self, ref: ScoreRef, *, fmt: Optional[str] = None, max_bytes=UNSET
@@ -127,6 +156,7 @@ class TheSessionSource(Source):
         header = f"X:1\nT:{name}\n"
         if tune_type in _METER:
             header += f"M:{_METER[tune_type]}\n"
+        header += f"L:{_NOTE_LENGTH}\n"
         if setting.get("key"):
             header += f"K:{setting['key']}\n"
         abc = header + (setting.get("abc", "") or "").replace("\r\n", "\n")
