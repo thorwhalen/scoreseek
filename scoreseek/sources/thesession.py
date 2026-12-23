@@ -51,32 +51,27 @@ _METER = {
 _NOTE_LENGTH = "1/8"
 #: The composer of every hit: the site's tunes are traditional, and it names no composer.
 _COMPOSER = "traditional"
-#: How a word starts that says a tune has no known composer, in a few languages.
-_NO_COMPOSER = ("trad", "anon", "unknown", "folk")
+#: Words that say a tune has no known composer (and any word in ``tradi...``).
+_NO_COMPOSER = {"trad", "anon", "anonymous", "unknown", "folk"}
 #: How many tunes to ask for when the reply is filtered by a second constraint.
 _FILTERED_PER_PAGE = 50
 
 
-def _words(text: str) -> List[str]:
-    """The folded words of ``text``, an apostrophe parting them (``O'Neill's``: 3)."""
-    return [fold(word) for word in re.findall(r"\w+", text)]
+def _surname(composer: str) -> str:
+    """The surname in ``composer``; empty when it names nobody (or in under 3 letters).
 
-
-def _may_be_by(composer: str, name: str) -> bool:
-    """Whether the tune called ``name`` may be by ``composer``, as far as a name tells.
-
-    It may when ``composer`` says there is no known one, or when the tune carries the
-    composer's surname, as those of the harper Carolan do.
-
-    >>> _may_be_by("Trad.", "The Lantern"), _may_be_by("Chopin", "The Lantern Waltz")
-    (True, False)
-    >>> _may_be_by("Turlough O'Carolan", "Carolan's Concerto")
-    True
+    >>> [_surname(c) for c in ("Turlough O'Carolan", "Bach, J.S.", "Trad.")]
+    ['Carolan', 'Bach', '']
     """
     said = re.findall(r"\w+", composer.lower())
-    if not said or any(word.startswith(_NO_COMPOSER) for word in said):
-        return True
-    return _words(composer)[-1] in _words(name)
+    if any(word in _NO_COMPOSER or word.startswith("tradi") for word in said):
+        return ""
+    names = [
+        w
+        for w in re.findall(r"\w+", re.split(r"[,(]", composer)[0])
+        if len(w) > 2 and w.isalpha()
+    ]
+    return names[-1] if names else ""
 
 
 def _name_score(query: str, name: str) -> float:
@@ -124,17 +119,13 @@ class TheSessionSource(Source):
         a tune must match each. The site names no composers, so with a ``composer``
         other than "traditional" only the tunes named after them are left.
         """
-        composer = composer or ""
-        wanted = [
-            text for text in dict.fromkeys((title, query)) if text and text.strip()
-        ]
-        if not wanted and composer:
-            wanted = re.findall(r"\w+", composer)[-1:]  # tunes carry the surname
-        if not wanted:
+        surname = _surname(composer or "")
+        wanted = [t for t in dict.fromkeys((title, query)) if t and t.strip()]
+        if not (wanted or surname):
             return []
-        # the site takes one text: the longest says most, the rest filters its reply
-        filtered = len(wanted) > 1 or bool(composer)
-        asked = max(wanted, key=len)
+        # the site takes one text: the most telling is sent, the rest filters its reply
+        asked = surname or max(wanted, key=len)
+        filtered = surname or wanted[1:]
         page = max(limit or 0, _FILTERED_PER_PAGE) if filtered else limit
         url = f"{_BASE}/tunes/search?" + urllib.parse.urlencode(
             {"q": asked, "format": "json", "perpage": page}
@@ -144,7 +135,9 @@ class TheSessionSource(Source):
         for tune in data.get("tunes", []):
             name = tune.get("name", "")
             scores = [_name_score(text, name) for text in wanted]
-            if min(scores) < self.min_score or not _may_be_by(composer, name):
+            if min(scores, default=1) < self.min_score:
+                continue
+            if surname and fold(surname) not in map(fold, re.findall(r"\w+", name)):
                 continue
             hits.append(
                 self._ref(
@@ -153,7 +146,7 @@ class TheSessionSource(Source):
                     composer=_COMPOSER,
                     formats=("abc",),
                     url=tune.get("url", ""),
-                    score=sum(scores) / len(scores),
+                    score=sum(scores) / len(scores) if scores else 1.0,
                     metadata={"type": tune.get("type", "")},
                 )
             )

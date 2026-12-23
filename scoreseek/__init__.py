@@ -33,6 +33,7 @@ pipeline (render = ``audiate``, AI-enhance = ``arioso``).
 
 from __future__ import annotations
 
+import re
 import warnings
 from collections.abc import Sequence
 from typing import List, Optional
@@ -106,8 +107,13 @@ def _normalize_query(query, title, composer, normalizer):
         return query, title, composer, None
     if norm and norm.get("title"):
         canonical_title = norm["title"]
-        # a recording's "artist" is its performer, whom no source should look for as composer
-        canonical_composer = norm.get("composer") or composer
+        # a recording's "artist" is its performer: a constraint only if the user named them
+        artist = norm.get("artist") or ""
+        said = re.findall(r"\w+", f"{query} {title} {composer}".lower())
+        named = set(re.findall(r"\w+", artist.lower())) <= set(said)
+        canonical_composer = (
+            norm.get("composer") or (artist if named else "") or composer
+        )
         return canonical_title, canonical_title, canonical_composer, norm.get("mbid")
     return query, title, composer, None
 
