@@ -63,7 +63,6 @@ _COLUMNS = (
     "rating",
 )
 
-
 _score_of = itemgetter(0)  # of a ``(score, title, composer, row)`` match
 
 
@@ -107,11 +106,12 @@ class PDMXSource(Source):
                 f"PDMX index not found at {self.csv_path}. Download it once from "
                 f"{_ZENODO}/files/PDMX.csv?download=1 (225 MB) into {self.root}."
             )
-        with open(self.csv_path, newline="", encoding="utf-8") as f:
+        # one undecodable byte must not end a search of the whole index
+        with open(self.csv_path, newline="", encoding="utf-8", errors="replace") as f:
             reader = csv.reader(f)
-            header = next(reader, [])
-            # only the columns a search needs: several times faster than DictReader
-            at = [(name, header.index(name)) for name in _COLUMNS if name in header]
+            header = {name: i for i, name in enumerate(next(reader, []))}
+            # only the columns a search needs: quicker and smaller than DictReader's rows
+            at = [(name, header[name]) for name in _COLUMNS if name in header]
             for row in reader:
                 yield {name: row[i] for name, i in at if i < len(row)}
 

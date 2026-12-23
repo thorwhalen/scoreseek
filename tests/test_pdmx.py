@@ -177,16 +177,15 @@ def test_the_best_matches_come_first_wherever_they_are_in_the_index(tmp_path):
     assert len(src.search("lantern", limit=None)) == 14
 
 
-def test_unclear_licenses_do_not_take_the_places_of_reusable_scores(tmp_path):
+def test_unclear_licenses_do_not_take_the_places_of_reusable_scores(
+    tmp_path, monkeypatch
+):
     import scoreseek
 
     gray = [("Lantern", "mystery-terms")] * 4
     src = _corpus_of(tmp_path, [*gray, ("Old Lantern", "cc-zero")])
-    scoreseek.source_registry.register(src)
-    try:
-        (hit,) = scoreseek.search("lantern", sources=["pdmx"], limit=2)
-    finally:
-        del scoreseek.source_registry["pdmx"]
+    monkeypatch.setitem(scoreseek.source_registry, "pdmx", src)
+    (hit,) = scoreseek.search("lantern", sources=["pdmx"], limit=2)
     assert hit.title == "Old Lantern"
 
 
@@ -195,3 +194,11 @@ def test_an_empty_or_short_index_row_is_no_error(tmp_path):
     assert PDMXSource(tmp_path).search("lantern") == []
     (tmp_path / "PDMX.csv").write_text("", encoding="utf-8")
     assert PDMXSource(tmp_path).search("lantern") == []
+
+
+def test_an_undecodable_byte_ends_no_search(tmp_path):
+    _corpus_of(tmp_path, [("Lantern", "cc-zero"), ("Broken ?", "cc-zero")])
+    index = tmp_path / "PDMX.csv"
+    index.write_bytes(index.read_bytes().replace(b"?", b"\xff"))
+    (hit,) = PDMXSource(tmp_path).search("lantern")
+    assert hit.title == "Lantern"
