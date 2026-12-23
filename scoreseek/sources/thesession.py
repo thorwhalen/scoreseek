@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import tempfile
 import urllib.parse
 import urllib.request
@@ -43,6 +44,34 @@ _METER = {
     "mazurka": "3/4",
     "three-two": "3/2",
 }
+
+
+#: The note length The Session's settings are written in, whatever the meter. Without an
+#: ``L:`` line, ABC readers take sixteenths for a meter under 3/4 (a polka's 2/4).
+_NOTE_LENGTH = "1/8"
+#: The composer of every hit: the site's tunes are traditional, and it names no composer.
+_COMPOSER = "traditional"
+#: Words that say a tune has no known composer (and any word in ``tradi...``).
+_NO_COMPOSER = {"trad", "anon", "anonymous", "unknown", "folk"}
+#: How many tunes to ask for when the reply is filtered by a second constraint.
+_FILTERED_PER_PAGE = 50
+
+
+def _surname(composer: str) -> str:
+    """The surname in ``composer``; empty when it names nobody (or in under 3 letters).
+
+    >>> [_surname(c) for c in ("Turlough O'Carolan", "Bach, J.S.", "Trad.")]
+    ['Carolan', 'Bach', '']
+    """
+    said = re.findall(r"\w+", composer.lower())
+    if any(word in _NO_COMPOSER or word.startswith("tradi") for word in said):
+        return ""
+    names = [
+        w
+        for w in re.findall(r"\w+", re.split(r"[,(&/;]| and ", composer)[0])
+        if len(w) > 2 and w.isalpha()
+    ]
+    return names[-1] if names else ""
 
 
 def _name_score(query: str, name: str) -> float:
@@ -84,31 +113,45 @@ class TheSessionSource(Source):
         composer: str = "",
         limit: int = 10,
     ) -> List[ScoreRef]:
-        """Search tunes by name. Returns ABC-format :class:`ScoreRef` hits."""
-        q = query or title or composer
-        if not q:
+        """Search tunes by name. Returns ABC-format :class:`ScoreRef` hits.
+
+        ``query`` and ``title`` are both matched against the tune's name; given both,
+        a tune must match each. The site names no composers, so with a ``composer``
+        other than "traditional" only the tunes named after them are left.
+        """
+        surname = _surname(composer or "")
+        wanted = [t for t in dict.fromkeys((title, query)) if t and t.strip()]
+        if not (wanted or surname):
             return []
+        # the site takes one text: the most telling is sent, the rest filters its reply
+        asked = surname or max(wanted, key=len)
+        filtered = surname or wanted[1:]
+        page = max(limit or 0, _FILTERED_PER_PAGE) if filtered else limit
         url = f"{_BASE}/tunes/search?" + urllib.parse.urlencode(
-            {"q": q, "format": "json", "perpage": limit}
+            {"q": asked, "format": "json", "perpage": page}
         )
         data = self._get_json(url)
         hits = []
-        for tune in data.get("tunes", [])[:limit]:
-            score = _name_score(q, tune.get("name", ""))
-            if score < self.min_score:
+        for tune in data.get("tunes", []):
+            name = tune.get("name", "")
+            scores = [_name_score(text, name) for text in wanted]
+            if min(scores, default=1) < self.min_score:
+                continue
+            if surname and fold(surname) not in map(fold, re.findall(r"\w+", name)):
                 continue
             hits.append(
                 self._ref(
-                    title=tune.get("name", ""),
+                    title=name,
                     id=str(tune.get("id", "")),
-                    composer="traditional",
+                    composer=_COMPOSER,
                     formats=("abc",),
                     url=tune.get("url", ""),
-                    score=score,
+                    score=sum(scores) / len(scores) if scores else 1.0,
                     metadata={"type": tune.get("type", "")},
                 )
             )
-        return hits
+        hits.sort(key=lambda hit: hit.score, reverse=True)
+        return hits[:limit]
 
     def fetch(
         self, ref: ScoreRef, *, fmt: Optional[str] = None, max_bytes=UNSET
@@ -127,6 +170,7 @@ class TheSessionSource(Source):
         header = f"X:1\nT:{name}\n"
         if tune_type in _METER:
             header += f"M:{_METER[tune_type]}\n"
+        header += f"L:{_NOTE_LENGTH}\n"
         if setting.get("key"):
             header += f"K:{setting['key']}\n"
         abc = header + (setting.get("abc", "") or "").replace("\r\n", "\n")

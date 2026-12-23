@@ -33,6 +33,7 @@ pipeline (render = ``audiate``, AI-enhance = ``arioso``).
 
 from __future__ import annotations
 
+import re
 import warnings
 from collections.abc import Sequence
 from typing import List, Optional
@@ -96,6 +97,20 @@ def list_sources() -> list:
     return sorted(source_registry)
 
 
+def _share_a_word(name: str, text: str) -> bool:
+    """Whether ``text`` has a word of ``name`` (accents and articles aside).
+
+    >>> _share_a_word("The Inventéd", "lantern invented"), _share_a_word("The Band", "the lantern")
+    (True, False)
+    """
+    from .fold import fold
+
+    def words(said):
+        return {fold(word) for word in re.findall(r"\w+", said.lower())}
+
+    return bool((words(name) - words("the and")) & words(text))
+
+
 def _normalize_query(query, title, composer, normalizer):
     """Canonicalize (query, title, composer) via MusicBrainz; return the triple
     plus an ``mbid`` (or None) to stamp on hits. Falls through on any failure."""
@@ -106,8 +121,12 @@ def _normalize_query(query, title, composer, normalizer):
         return query, title, composer, None
     if norm and norm.get("title"):
         canonical_title = norm["title"]
-        canonical_artist = norm.get("composer") or norm.get("artist") or composer
-        return canonical_title, canonical_title, canonical_artist, norm.get("mbid")
+        # a recording's "artist" is its performer: a constraint only if the user named them
+        artist = norm.get("artist") or ""
+        if not (composer or _share_a_word(artist, f"{query} {title}")):
+            artist = ""
+        canonical_composer = norm.get("composer") or artist or composer
+        return canonical_title, canonical_title, canonical_composer, norm.get("mbid")
     return query, title, composer, None
 
 
