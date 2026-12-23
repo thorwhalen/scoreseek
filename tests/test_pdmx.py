@@ -153,3 +153,45 @@ def test_strategy_with_nothing_extracted_gives_the_download_hint(tmp_path):
     ref = next(h for h in src.search("Helvic") if h.title == "Helvic Head")
     with pytest.raises(FileNotFoundError, match="tar.gz"):
         ref.fetch(pick=lambda files: files[0])
+
+
+def _corpus_of(tmp_path, rows):
+    """An index of ``(title, license)`` rows, each with a MusicXML path."""
+    lines = [
+        f"{title},{title},NA,NA,{license},False,./mxl/{i}.mxl,NA,NA,1,NA"
+        for i, (title, license) in enumerate(rows)
+    ]
+    (tmp_path / "PDMX.csv").write_text("\n".join([_HEADER, *lines]), encoding="utf-8")
+    return PDMXSource(tmp_path)
+
+
+def test_the_best_matches_come_first_wherever_they_are_in_the_index(tmp_path):
+    rows = [(f"Some Lantern No {i}", "cc-zero") for i in range(12)]
+    src = _corpus_of(
+        tmp_path, [*rows, ("Lantern Song", "cc-zero"), ("Lantern", "cc-zero")]
+    )
+    hits = src.search("lantern", limit=3)
+    assert [h.title for h in hits] == ["Lantern", "Lantern Song", "Some Lantern No 0"]
+    assert [h.score for h in hits] == sorted((h.score for h in hits), reverse=True)
+    assert len(src.search("lantern")) == 10
+    assert len(src.search("lantern", limit=None)) == 14
+
+
+def test_unclear_licenses_do_not_take_the_places_of_reusable_scores(tmp_path):
+    import scoreseek
+
+    gray = [("Lantern", "mystery-terms")] * 4
+    src = _corpus_of(tmp_path, [*gray, ("Old Lantern", "cc-zero")])
+    scoreseek.source_registry.register(src)
+    try:
+        (hit,) = scoreseek.search("lantern", sources=["pdmx"], limit=2)
+    finally:
+        del scoreseek.source_registry["pdmx"]
+    assert hit.title == "Old Lantern"
+
+
+def test_an_empty_or_short_index_row_is_no_error(tmp_path):
+    (tmp_path / "PDMX.csv").write_text(f"{_HEADER}\nLantern\n", encoding="utf-8")
+    assert PDMXSource(tmp_path).search("lantern") == []
+    (tmp_path / "PDMX.csv").write_text("", encoding="utf-8")
+    assert PDMXSource(tmp_path).search("lantern") == []
