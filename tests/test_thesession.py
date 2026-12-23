@@ -149,7 +149,7 @@ def test_the_limit_keeps_the_best(monkeypatch):
 def test_the_composer_is_what_the_site_is_asked_for(monkeypatch):
     waltzes = [f"Waltz No {i}" for i in range(60)]
     src, _ = _source_of(monkeypatch, *waltzes, "Carolan's Waltz", "O'Neill's Waltz")
-    for composer in ("Carolan", "Carolan (1670-1738)", "Carolan, T."):
+    for composer in ("Carolan", "Carolan (1670-1738)", "Carolan and Friend"):
         assert _titles(src.search("waltz", composer=composer)) == ["Carolan's Waltz"]
     assert _titles(src.search(composer="O'Neill")) == ["O'Neill's Waltz"]
     assert src.search("waltz", composer="Folke Rabe") == []
@@ -183,7 +183,8 @@ def test_a_performer_the_user_named_stays_a_constraint():
     assert composer_for("lantern the invented") == "The Invented"
     assert composer_for("lantern", "the invented") == "The Invented"
     assert composer_for("lantern") == ""
-    assert composer_for("lantern", "Someone Else") == "Someone Else"
+    assert composer_for("lantern invented") == "The Invented"
+    assert composer_for("lantern", "Someone Else") == "The Invented"  # canonical
 
 
 @pytest.mark.parametrize("tune_type", ["polka", "reel", "unheard-of"])

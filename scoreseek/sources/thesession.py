@@ -68,7 +68,7 @@ def _surname(composer: str) -> str:
         return ""
     names = [
         w
-        for w in re.findall(r"\w+", re.split(r"[,(]", composer)[0])
+        for w in re.findall(r"\w+", re.split(r"[,(&/;]| and ", composer)[0])
         if len(w) > 2 and w.isalpha()
     ]
     return names[-1] if names else ""

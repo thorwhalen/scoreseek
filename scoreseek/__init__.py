@@ -97,6 +97,20 @@ def list_sources() -> list:
     return sorted(source_registry)
 
 
+def _share_a_word(name: str, text: str) -> bool:
+    """Whether ``text`` has a word of ``name`` (accents and articles aside).
+
+    >>> _share_a_word("The Inventéd", "lantern invented"), _share_a_word("The Band", "the lantern")
+    (True, False)
+    """
+    from .fold import fold
+
+    def words(said):
+        return {fold(word) for word in re.findall(r"\w+", said.lower())}
+
+    return bool((words(name) - words("the and")) & words(text))
+
+
 def _normalize_query(query, title, composer, normalizer):
     """Canonicalize (query, title, composer) via MusicBrainz; return the triple
     plus an ``mbid`` (or None) to stamp on hits. Falls through on any failure."""
@@ -109,11 +123,9 @@ def _normalize_query(query, title, composer, normalizer):
         canonical_title = norm["title"]
         # a recording's "artist" is its performer: a constraint only if the user named them
         artist = norm.get("artist") or ""
-        said = re.findall(r"\w+", f"{query} {title} {composer}".lower())
-        named = set(re.findall(r"\w+", artist.lower())) <= set(said)
-        canonical_composer = (
-            norm.get("composer") or (artist if named else "") or composer
-        )
+        if not (composer or _share_a_word(artist, f"{query} {title}")):
+            artist = ""
+        canonical_composer = norm.get("composer") or artist or composer
         return canonical_title, canonical_title, canonical_composer, norm.get("mbid")
     return query, title, composer, None
 
